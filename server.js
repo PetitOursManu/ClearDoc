@@ -19,6 +19,7 @@ import { createAuth } from './server/auth.js';
 import { migrateStructures, createStructureAccess } from './server/structures.js';
 import { createContentRouter, createUploadsGuard } from './server/routes/content.js';
 import { createAccountsRouter } from './server/routes/accounts.js';
+import { createAdminRouter } from './server/routes/admin.js';
 import {
   securityHeaders, trustProxySetting, allowedCorsOrigins, migrateSanitizeDescriptions,
   sanitizeRichHtml, sendServerError, GENERIC_SERVER_ERROR,
@@ -396,6 +397,12 @@ app.use(createContentRouter({
 // ============================================
 
 app.use(createAccountsRouter({ db, requireFullAdmin, sessions: auth.sessions }));
+
+// ============================================
+// ROUTES - PANNEAU D'ADMINISTRATION : options du site, tableau de bord, journal, sessions
+// ============================================
+
+app.use(createAdminRouter({ db, actions: adminActions, sessions: auth.sessions, requireAuth, requireFullAdmin }));
 
 // ============================================
 // ROUTES - UPLOAD D'IMAGES (tout admin : descriptions, fiches de paie, logos)
