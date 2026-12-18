@@ -33,3 +33,10 @@ aptPkgs = [
   "libxshmfence1",
   "fonts-liberation"
 ]
+
+# Nixpacks détecte Vite et, par défaut, servirait seulement les fichiers
+# statiques avec Caddy : l'API Express et la base SQLite ne tourneraient pas.
+# server.js sert à la fois l'API et le frontend (dist/), on le lance donc
+# explicitement.
+[start]
+cmd = "npm start"
