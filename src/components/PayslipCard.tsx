@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Edit, Trash2, ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
+import { Edit, Trash2, ChevronDown, ChevronUp, ExternalLink, Building2 } from 'lucide-react';
 import { PayslipItem } from '@/types/payslip';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useCategories } from '@/hooks/useCategories';
@@ -19,9 +19,11 @@ interface PayslipCardProps {
   onEdit: (item: PayslipItem) => void;
   onDelete?: (item: PayslipItem) => void;
   isAdmin?: boolean;
+  /** Nom de la structure d'une explication qui lui est propre. */
+  structureName?: string;
 }
 
-export function PayslipCard({ item, onEdit, onDelete, isAdmin = false }: PayslipCardProps) {
+export function PayslipCard({ item, onEdit, onDelete, isAdmin = false, structureName }: PayslipCardProps) {
   const { t } = useLanguage();
   const { categories } = useCategories();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -59,10 +61,16 @@ export function PayslipCard({ item, onEdit, onDelete, isAdmin = false }: Payslip
             <CardTitle className="text-xl mb-2 dark:text-gray-100 hover:text-primary transition-colors">
               {item.title}
             </CardTitle>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary" className="dark:bg-slate-800 dark:text-gray-300">
                 {categoryTitle}
               </Badge>
+              {structureName && (
+                <Badge variant="outline" className="gap-1">
+                  <Building2 className="h-3 w-3" />
+                  {structureName}
+                </Badge>
+              )}
             </div>
           </div>
           {isAdmin && (

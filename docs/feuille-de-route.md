@@ -9,7 +9,7 @@ Choix validés (18/12/2026) :
 - **Style visuel** : chaleureux et rassurant (couleurs douces, grandes cartes arrondies, Cleary présent), toujours simple pour tout le monde.
 - **Organisation** : phase par phase, une PR chacune.
 
-## Phase 1 — Sécurité et fondations
+## Phase 1 — Sécurité et fondations · PR #13
 
 - Connexion : adresse IP réelle derrière le proxy (Coolify), limite par IP **et** par identifiant, temps de réponse identique que le compte existe ou non.
 - Sessions révocables (table `admin_sessions`) : la déconnexion coupe vraiment la session ; un changement de mot de passe coupe toutes les sessions.
@@ -20,7 +20,9 @@ Choix validés (18/12/2026) :
 - HTML des descriptions nettoyé côté serveur (indispensable avant d'ouvrir des sous-comptes).
 - Suppression de l'ancienne configuration CouchDB (`vercel.json`, `.env.example`).
 
-## Phase 2 — Structures, sous-admins et fiches de paie multiples
+## Phase 2 — Structures, sous-admins et fiches de paie multiples · livrée
+
+Livré : rôle `structure_admin` (ClearDoc et Kosmy Board), droits vérifiés côté serveur sur chaque écriture, code d'accès par structure (cookie 30 jours, PDF protégés aussi), explications/fiches/PDF propres à une structure, plusieurs fiches de paie avec un bouton par type, page « Comptes administrateurs », structure choisie mémorisée (sélecteur provisoire dans les pages, l'en-tête vient en phase 4).
 
 - Une structure : nom, logo, couleur, visibilité (publique / code d'accès).
 - Sous-comptes admin rattachés à une ou plusieurs structures ; ils ne voient et ne modifient que les leurs. Ils se créent dans ClearDoc ou depuis les utilisateurs de Kosmy Board (rôle `structure_admin` proposé au Board, avec ses structures).

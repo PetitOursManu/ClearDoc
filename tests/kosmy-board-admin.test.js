@@ -22,6 +22,7 @@ import jwt from 'jsonwebtoken';
 import { createKosmyBoardRouter, migrateKosmyBoard, clearDiscoveryCache, SETTING_KEYS } from '../server/kosmyBoard.js';
 import { createKosmyBoardAdminRouter, pickLang, PROTOCOL } from '../server/kosmyBoardAdmin.js';
 import { migrateAccounts, createAdminSessions } from '../server/accounts.js';
+import { migrateStructures } from '../server/structures.js';
 import { createAdminActions } from '../server/adminActions.js';
 
 const SECRET = 'test-secret-for-cleardoc';
@@ -87,6 +88,7 @@ function startClearDoc() {
   `);
   migrateKosmyBoard(db);
   migrateAccounts(db);
+  migrateStructures(db); // comme server.js
 
   const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value || null;
   const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, String(v));

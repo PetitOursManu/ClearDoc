@@ -109,7 +109,7 @@ describe('connexion', () => {
 
     const me = await call('/api/auth/me', { cookie: sessionCookie(res) });
     assert.deepEqual(await me.json(), {
-      ok: true, username: 'admin', role: 'admin', canGenerateVideos: true, hasPassword: true,
+      ok: true, username: 'admin', role: 'admin', canGenerateVideos: true, hasPassword: true, structureIds: [],
     });
   });
 

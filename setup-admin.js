@@ -12,7 +12,8 @@ import { migrateKosmyBoard } from './server/kosmyBoard.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DATA_DIR = path.join(__dirname, 'data');
+// Dossier des données (base, fichiers envoyés, vidéos) : data/ par défaut, DATA_DIR pour un autre.
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, 'data');
 const DB_PATH = path.join(DATA_DIR, 'cleardoc.db');
 
 if (!fs.existsSync(DATA_DIR)) {

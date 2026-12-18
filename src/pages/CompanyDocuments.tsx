@@ -1,14 +1,11 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, FileText, ExternalLink, Loader2, Building2, AlertCircle } from 'lucide-react';
+import { ArrowLeft, FileText, ExternalLink, Loader2, Building2, AlertCircle, Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ThemeToggle } from '@/components/ThemeToggle';
-import { getCompanies, getPdfFiles } from '@/config/apiConfig';
-
-interface Company {
-  id: string;
-  name: string;
-}
+import { StructurePicker, UnlockDialog } from '@/components/StructurePicker';
+import { useStructure } from '@/contexts/StructureContext';
+import { getPdfFiles } from '@/config/apiConfig';
 
 interface PdfFile {
   id: string;
@@ -18,31 +15,30 @@ interface PdfFile {
 
 export function CompanyDocuments() {
   const navigate = useNavigate();
-  const [companies, setCompanies] = useState<Company[]>([]);
-  const [selectedCompanyId, setSelectedCompanyId] = useState('');
+  const { structures, loading: loadingStructures, selectedId, selected, accessVersion } = useStructure();
   const [pdfs, setPdfs] = useState<PdfFile[]>([]);
-  const [loadingCompanies, setLoadingCompanies] = useState(true);
   const [loadingPdfs, setLoadingPdfs] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState<string | null>(null);
 
   useEffect(() => {
-    getCompanies()
-      .then(data => { if (data?.companies) setCompanies(data.companies); })
-      .catch(() => setError('Impossible de charger les entreprises.'))
-      .finally(() => setLoadingCompanies(false));
-  }, []);
-
-  useEffect(() => {
-    if (!selectedCompanyId) { setPdfs([]); return; }
+    if (!selectedId) { setPdfs([]); setLocked(false); return; }
+    let cancelled = false;
     setLoadingPdfs(true);
     setError(null);
-    getPdfFiles(selectedCompanyId)
-      .then(data => { if (data?.pdfs) setPdfs(data.pdfs); })
-      .catch(() => setError('Impossible de charger les documents.'))
-      .finally(() => setLoadingPdfs(false));
-  }, [selectedCompanyId]);
-
-  const selectedCompany = companies.find(c => c.id === selectedCompanyId);
+    setLocked(false);
+    getPdfFiles(selectedId)
+      .then(data => { if (!cancelled) setPdfs(Array.isArray(data?.pdfs) ? data.pdfs : []); })
+      .catch(err => {
+        if (cancelled) return;
+        setPdfs([]);
+        if (err?.locked) setLocked(true);
+        else setError('Impossible de charger les documents.');
+      })
+      .finally(() => { if (!cancelled) setLoadingPdfs(false); });
+    return () => { cancelled = true; };
+  }, [selectedId, accessVersion]);
 
   return (
     <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
@@ -76,11 +72,11 @@ export function CompanyDocuments() {
           </div>
         )}
 
-        {loadingCompanies ? (
+        {loadingStructures ? (
           <div className="flex justify-center py-16">
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
-        ) : companies.length === 0 ? (
+        ) : structures.length === 0 ? (
           <div className="text-center py-16">
             <div className="bg-white dark:bg-slate-900 rounded-lg p-8 max-w-md mx-auto shadow-sm">
               <Building2 className="h-12 w-12 text-muted-foreground mx-auto mb-4 opacity-50" />
@@ -91,30 +87,23 @@ export function CompanyDocuments() {
         ) : (
           <>
             <div className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-6 mb-8">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2 flex items-center gap-2">
-                <Building2 className="h-4 w-4" />
-                Votre structure
-              </label>
-              <select
-                value={selectedCompanyId}
-                onChange={e => setSelectedCompanyId(e.target.value)}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-              >
-                <option value="">-- Sélectionnez votre structure --</option>
-                {companies.map(c => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
+              <StructurePicker />
             </div>
 
-            {selectedCompanyId && (
+            {selected && (
               <div>
                 <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100 mb-4">
-                  Documents — {selectedCompany?.name}
+                  Documents — {selected.name}
                 </h2>
                 {loadingPdfs ? (
                   <div className="flex justify-center py-8">
                     <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                  </div>
+                ) : locked ? (
+                  <div className="text-center py-12 bg-white dark:bg-slate-900 rounded-xl shadow-sm px-4">
+                    <Lock className="h-10 w-10 text-muted-foreground mx-auto mb-3 opacity-60" />
+                    <p className="text-muted-foreground mb-4">Ces documents sont réservés aux salariés de {selected.name}.</p>
+                    <Button onClick={() => setUnlocking(selected.id)}>Entrer le code d'accès</Button>
                   </div>
                 ) : pdfs.length === 0 ? (
                   <div className="text-center py-12 bg-white dark:bg-slate-900 rounded-xl shadow-sm">
@@ -150,6 +139,7 @@ export function CompanyDocuments() {
           </>
         )}
       </main>
+      <UnlockDialog structureId={unlocking} onClose={() => setUnlocking(null)} />
     </div>
   );
 }

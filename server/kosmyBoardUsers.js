@@ -13,8 +13,9 @@
  * doit être reliée à un compte actif de ClearDoc, qui a les droits d'admin.
  * Le `sub` de l'adresse n'est que la personne gérée.
  *
- * Dans ClearDoc, tout compte est administrateur : un seul rôle (« admin »), et
- * une restriction réellement appliquée, « peut générer des vidéos ».
+ * Rôles : « admin » (tous les droits) et, dès qu'il existe des structures,
+ * « structure_admin » (le contenu d'une structure, choisie dans le champ
+ * « structure »). Restriction appliquée : « peut générer des vidéos ».
  * Les règles des comptes sont dans server/accounts.js.
  *
  * Cahier des charges : Kosmy Board, docs/users-api.md.
@@ -24,8 +25,8 @@ import {
   BoardAdminError, authenticateBoardRequest, createJtiStore, pickLang, sendJson, translator,
 } from './kosmyBoardAdmin.js';
 import {
-  AccountError, DEFAULT_ROLE, FIELDS, ROLES, accountValues, disableBoardAccount, isActive, linkedAccounts,
-  provisionBoardAccount, roleOf,
+  AccountError, DEFAULT_ROLE, accountValues, disableBoardAccount, fieldsFor, isActive, linkedAccounts,
+  provisionBoardAccount, roleOf, rolesFor,
 } from './accounts.js';
 
 export const USERS_API_PATH = '/api/kosmy-board/users';
@@ -43,6 +44,11 @@ const TEXTS = {
   fr: {
     'role.admin.label': 'Administrateur',
     'role.admin.description': 'Administre ClearDoc : lignes de paie, catégories, documents des structures, fiche interactive, vidéos et réglages.',
+    'role.structure_admin.label': 'Admin de structure',
+    'role.structure_admin.description': 'Gère le contenu de sa structure : ses explications, ses fiches de paie, ses documents et son code d\'accès.',
+    'field.structure.label': 'Structure',
+    'field.structure.help': 'La structure que cette personne administre.',
+    'err.users.select': '« {field} » : choix inconnu.',
     'field.canGenerateVideos.label': 'Peut générer des vidéos',
     'field.canGenerateVideos.help': 'Génération des vidéos explicatives (Génération vidéo) : elle consomme les crédits des API d\'IA et de voix de l\'instance.',
 
@@ -66,6 +72,11 @@ const TEXTS = {
   en: {
     'role.admin.label': 'Administrator',
     'role.admin.description': 'Manages ClearDoc: payslip lines, categories, structure documents, interactive payslip, videos and settings.',
+    'role.structure_admin.label': 'Structure admin',
+    'role.structure_admin.description': 'Manages the content of their structure: its explanations, payslips, documents and access code.',
+    'field.structure.label': 'Structure',
+    'field.structure.help': 'The structure this person manages.',
+    'err.users.select': '"{field}": unknown choice.',
     'field.canGenerateVideos.label': 'Can generate videos',
     'field.canGenerateVideos.help': 'Generating the explainer videos (Video generator) uses the instance\'s AI and voice API credits.',
 
@@ -89,21 +100,23 @@ const TEXTS = {
 };
 
 /** Ce que ClearDoc propose au Board : ses rôles et ses restrictions, dans la langue demandée. */
-export function describeUsersApi(t) {
+export function describeUsersApi(t, db = null) {
   return {
-    roles: ROLES.map((r) => ({
+    roles: rolesFor(db).map((r) => ({
       value: r.value,
       label: t(`role.${r.value}.label`),
       description: t(`role.${r.value}.description`),
       ...(r.admin ? { admin: true } : {}),
     })),
     defaultRole: DEFAULT_ROLE,
-    fields: FIELDS.map((f) => ({
+    fields: fieldsFor(db).map((f) => ({
       name: f.name,
       label: t(`field.${f.name}.label`),
       type: f.type,
       value: f.value,
       help: t(`field.${f.name}.help`),
+      ...(f.options ? { options: f.options } : {}),
+      ...(f.roles ? { roles: f.roles } : {}),
     })),
   };
 }
@@ -160,11 +173,11 @@ export function createKosmyBoardUsersRouter(o) {
         }
         return sendJson(res, 200, {
           protocol: USERS_PROTOCOL,
-          ...describeUsersApi(t),
+          ...describeUsersApi(t, db),
           users: linkedAccounts(db, settings.issuer, MAX_USERS).map((a) => ({
             sub: a.kosmy_board_sub,
             role: roleOf(a),
-            values: accountValues(a),
+            values: accountValues(a, db),
             active: isActive(a),
             account: a.username,
           })),

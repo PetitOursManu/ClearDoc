@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Github, AlertCircle, Plus, LogOut, Shield, Image, Map, Building2, Files, Video, KeyRound } from 'lucide-react';
+import { Github, AlertCircle, Plus, LogOut, Shield, Image, Map, Building2, Files, Video, KeyRound, Users, Lock } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import { SearchBar } from '@/components/SearchBar';
 import { CategoryFilter } from '@/components/CategoryFilter';
@@ -11,8 +11,10 @@ import { LanguageToggle } from '@/components/LanguageToggle';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
 import { KosmyBoardMark } from '@/components/KosmyBoardMark';
+import { StructurePicker, UnlockDialog } from '@/components/StructurePicker';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { useStructure } from '@/contexts/StructureContext';
 import { usePayslipData } from '@/hooks/usePayslipData';
 import { useCategories } from '@/hooks/useCategories';
 import { PayslipItem } from '@/types/payslip';
@@ -29,9 +31,23 @@ const EMPTY_ITEM: PayslipItem = {
 
 function App() {
   const { t } = useLanguage();
-  const { isAdmin, username, logout } = useAuth();
+  const { isAdmin, isFullAdmin, canManage, username, role, structureIds, logout, loading: authLoading } = useAuth();
+  const { selectedId, selected, structures, accessVersion } = useStructure();
   const navigate = useNavigate();
-  const { data: initialPayslipItems, loading: dataLoading, error: dataError } = usePayslipData();
+  const {
+    data: initialPayslipItems, loading: dataLoading, error: dataError, locked,
+  } = usePayslipData({
+    structureId: selectedId,
+    // Vue admin (tout ce que le compte gère) ; une structure qu'il ne gère pas se voit comme un visiteur.
+    adminView: isAdmin && (!selectedId || canManage(selectedId)),
+    version: accessVersion,
+    enabled: !authLoading,
+  });
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState<string | null>(null);
+
+  const structureName = (id?: string | null) => (id ? structures.find(s => s.id === id)?.name : undefined);
+  const canEdit = (item: PayslipItem) => isAdmin && (item.editable ?? canManage(item.structureId));
   const { error: categoriesError } = useCategories();
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
@@ -61,9 +77,7 @@ function App() {
 
   // Synchronisation des données chargées
   useEffect(() => {
-    if (initialPayslipItems.length > 0) {
-      setPayslipItems(initialPayslipItems);
-    }
+    setPayslipItems(initialPayslipItems);
   }, [initialPayslipItems]);
 
   const selectedItem = useMemo(
@@ -73,6 +87,8 @@ function App() {
 
   const filteredItems = useMemo(() => {
     return payslipItems.filter(item => {
+      // Vue admin avec une structure choisie : le commun et cette structure seulement.
+      if (isAdmin && selectedId && item.structureId && item.structureId !== selectedId) return false;
       const matchesSearch =
         searchQuery === '' ||
         item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -81,7 +97,7 @@ function App() {
       const matchesCategory = selectedCategory === null || item.category === selectedCategory;
       return matchesSearch && matchesCategory;
     });
-  }, [payslipItems, searchQuery, selectedCategory]);
+  }, [payslipItems, searchQuery, selectedCategory, isAdmin, selectedId]);
 
   // ============ Handlers admin ============
 
@@ -91,28 +107,39 @@ function App() {
   };
 
   const handleAdd = () => {
-    setEditingItem({ ...EMPTY_ITEM });
+    // Structure proposée : celle choisie si le compte la gère ; sinon commune (compte admin)
+    // ou la première structure de l'admin de structure.
+    const structureId = selectedId && canManage(selectedId)
+      ? selectedId
+      : isFullAdmin ? null : structureIds[0] ?? null;
+    setEditingItem({ ...EMPTY_ITEM, structureId });
     setDialogOpen(true);
+  };
+
+  const handleActionError = (err: unknown) => {
+    const msg = err instanceof Error ? err.message : 'Erreur inconnue';
+    if ((err as { status?: number })?.status === 401 || msg.includes('authentifi') || msg.includes('expiré')) {
+      navigate('/admin/login');
+      return;
+    }
+    setActionError(msg);
   };
 
   const handleSave = async (updatedItem: PayslipItem) => {
     if (isAdmin) {
+      setActionError(null);
       try {
         if (!editingItem?.id) {
           // Création
-          const newItem = { ...updatedItem, id: uuidv4() };
-          await createDocument(newItem);
-          setPayslipItems(items => [newItem, ...items]);
+          const created = await createDocument({ ...updatedItem, id: uuidv4() });
+          setPayslipItems(items => [{ ...updatedItem, ...created, editable: true }, ...items]);
         } else {
           // Mise à jour
-          await updateDocument(editingItem.id, updatedItem);
-          setPayslipItems(items => items.map(i => i.id === updatedItem.id ? updatedItem : i));
+          const saved = await updateDocument(editingItem.id, updatedItem);
+          setPayslipItems(items => items.map(i => i.id === editingItem.id ? { ...updatedItem, ...saved, editable: true } : i));
         }
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Erreur inconnue';
-        if (msg.includes('401') || msg.includes('authentifi') || msg.includes('expiré')) {
-          navigate('/admin/login');
-        }
+        handleActionError(err);
       }
     } else {
       setPayslipItems(items => items.map(i => i.id === updatedItem.id ? updatedItem : i));
@@ -123,15 +150,13 @@ function App() {
     if (!isAdmin) return;
     if (!window.confirm(`Supprimer "${item.title}" ? Cette action est irréversible.`)) return;
 
+    setActionError(null);
     try {
       await deleteDocument(item.id);
       setPayslipItems(items => items.filter(i => i.id !== item.id));
       if (selectedItemId === item.id) window.location.hash = '';
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erreur inconnue';
-      if (msg.includes('401') || msg.includes('authentifi') || msg.includes('expiré')) {
-        navigate('/admin/login');
-      }
+      handleActionError(err);
     }
   };
 
@@ -146,7 +171,7 @@ function App() {
   const resultsCount = filteredItems.length;
   const resultsText = resultsCount > 1 ? t('results.count_plural') : t('results.count');
 
-  if (dataLoading) {
+  if (dataLoading && payslipItems.length === 0) {
     return (
       <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 flex items-center justify-center">
         <div className="text-center">
@@ -183,7 +208,10 @@ function App() {
             <LanguageToggle />
             {isAdmin ? (
               <>
-                <span className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground px-2 py-1 bg-muted rounded-md">
+                <span
+                  className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground px-2 py-1 bg-muted rounded-md"
+                  title={role === 'structure_admin' ? 'Administrateur de structure' : 'Administrateur'}
+                >
                   <Shield className="h-3 w-3" />
                   {username}
                 </span>
@@ -205,15 +233,28 @@ function App() {
                 >
                   <Files className="h-4 w-4" />
                 </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => navigate('/admin/video-generator')}
-                  title="Génération vidéo"
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <Video className="h-4 w-4" />
-                </Button>
+                {isFullAdmin && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => navigate('/admin/video-generator')}
+                    title="Génération vidéo"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <Video className="h-4 w-4" />
+                  </Button>
+                )}
+                {isFullAdmin && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => navigate('/admin/comptes')}
+                    title="Comptes administrateurs"
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <Users className="h-4 w-4" />
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="icon"
@@ -300,7 +341,7 @@ function App() {
         <div className="flex flex-col min-h-screen w-full max-w-[1400px] mx-auto">
           {headerContent}
           <main className="flex-1 w-full">
-            <PayslipDetail item={selectedItem} onBack={handleBack} isAdmin={isAdmin} onEdit={handleEdit} />
+            <PayslipDetail item={selectedItem} onBack={handleBack} isAdmin={canEdit(selectedItem)} onEdit={handleEdit} />
           </main>
           <footer className="bg-white dark:bg-slate-900 border-t dark:border-slate-800 mt-20">
             <div className="px-4 py-8 max-w-7xl mx-auto text-center text-muted-foreground">
@@ -340,12 +381,31 @@ function App() {
                   {t('search.description')}
                 </p>
               </div>
+              <div className="flex justify-center">
+                <StructurePicker />
+              </div>
+              {locked && selected && (
+                <div className="max-w-2xl mx-auto flex flex-col sm:flex-row items-start sm:items-center gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-4 text-sm text-amber-800 dark:text-amber-300">
+                  <Lock className="h-5 w-5 shrink-0" />
+                  <p className="flex-1">
+                    {selected.name} a aussi ses propres explications, réservées à ses salariés.
+                  </p>
+                  <Button variant="outline" size="sm" onClick={() => setUnlocking(selected.id)}>Entrer le code</Button>
+                </div>
+              )}
               <SearchBar value={searchQuery} onChange={setSearchQuery} />
-              <CategoryFilter selectedCategory={selectedCategory} onSelectCategory={setSelectedCategory} isAdmin={isAdmin} />
+              <CategoryFilter selectedCategory={selectedCategory} onSelectCategory={setSelectedCategory} isAdmin={isFullAdmin} />
             </div>
 
             <div className="space-y-6">
-              <div className="flex items-center justify-between">
+              {actionError && (
+                <div role="alert" className="flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-300">
+                  <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+                  <span className="flex-1">{actionError}</span>
+                  <button onClick={() => setActionError(null)} className="font-medium underline">OK</button>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-3 items-center justify-between">
                 <h3 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">
                   {resultsCount} {resultsText}
                 </h3>
@@ -377,7 +437,8 @@ function App() {
                       item={item}
                       onEdit={handleEdit}
                       onDelete={handleDelete}
-                      isAdmin={isAdmin}
+                      isAdmin={canEdit(item)}
+                      structureName={structureName(item.structureId)}
                     />
                   ))}
                 </div>
@@ -401,6 +462,7 @@ function App() {
             setPayslipItems(items => items.map(i => (i.id === id ? { ...i, videoUrl: '' } : i)))
           }
         />
+        <UnlockDialog structureId={unlocking} onClose={() => setUnlocking(null)} />
       </div>
     </div>
   );
