@@ -53,7 +53,7 @@ Livré : maquette d'accueil dans Mocky (projet « ClearDoc — refonte 2027 »),
 
 Archive `.zip` : toutes les données (JSON) + fichiers envoyés + vidéos. Les clés d'API ne sont pas exportées par défaut. Import sur un nouveau ClearDoc avec aperçu avant remplacement.
 
-## Phase 6 — Agent IA « Cleary » · livrée
+## Phase 6 — Agent IA « Cleary » · PR #18
 
 - Bulle en bas à droite, mascotte Cleary (sprites fournis plus tard : repos, parle, réfléchit, ne comprend pas).
 - **Aucun accès au web, aucun outil** : il ne reçoit que les contenus ClearDoc (explications communes + celles de la structure choisie + infos de la structure). S'il ne trouve pas la réponse, il le dit.
@@ -61,6 +61,8 @@ Archive `.zip` : toutes les données (JSON) + fichiers envoyés + vidéos. Les c
 - Dictée vocale optionnelle (speech-to-text compatible Whisper : OpenAI, Groq…).
 - Limite de messages par visiteur, clés d'API uniquement côté serveur.
 
-## Phase 7 — Vidéos Remotion nouvelle génération
+## Phase 7 — Vidéos Remotion nouvelle génération · livrée
+
+Livré : moteur « Studio 2027 » (scènes variées dont la ligne surlignée sur une fiche d'exemple, Cleary dont la bouche suit la voix, sous-titres mot à mot, transitions @remotion/transitions, format vertical, palette et polices de la refonte) ; moteur classique gardé ; rendu réel vérifié en local (paysage et vertical, MP4 complet).
 
 Remotion à jour, transitions et typographie animée récentes, sous-titres synchronisés mot à mot, Cleary dans les vidéos, format vertical pour smartphone.

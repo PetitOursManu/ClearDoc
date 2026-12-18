@@ -587,7 +587,7 @@ export async function deleteAccount(id: string): Promise<{ ok: boolean }> {
 // VIDEO GENERATOR (admin)
 // ============================================
 
-export interface RemotionStatus { installed: boolean; version: string | null; }
+export interface RemotionStatus { installed: boolean; version: string | null; missing?: string[]; }
 export interface GeneratedVideo { documentId: string; title: string; videoUrl: string; }
 
 export async function getAdminSettings(): Promise<Record<string, string | boolean>> {

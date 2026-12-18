@@ -13,6 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { sanitizeRichHtml } from './security.js';
+import { STUDIO_PACKAGES } from '../services/videoStudio.js';
 
 export class AdminActionError extends Error {
   /**
@@ -34,6 +35,7 @@ export const SETTINGS_KEYS = [
   'AI_API_KEY', 'AI_API_BASE_URL', 'AI_MODEL', 'ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID',
   'VIDEO_THEME', 'VIDEO_ACCENT_COLOR', 'VIDEO_WATERMARK_POSITION', 'VIDEO_WATERMARK_SIZE',
   'VIDEO_QUALITY', 'VIDEO_BG_MODE', 'VIDEO_BG_COLOR1', 'VIDEO_BG_COLOR2', 'VIDEO_BG_ANGLE',
+  'VIDEO_ENGINE', 'VIDEO_FORMAT', 'VIDEO_CAPTIONS', 'VIDEO_MASCOT', 'VIDEO_TRANSITIONS',
 ];
 
 /** Un réglage secret (clé d'API) : jamais renvoyé en clair. */
@@ -647,7 +649,10 @@ export function createAdminActions(o) {
         // package.json illisible, on ignore
       }
     }
-    return { installed, version };
+    // Paquets du moteur Studio 2027 absents (une mise à jour de Remotion les installe).
+    const nodeModules = path.dirname(remotionDir);
+    const missing = STUDIO_PACKAGES.filter((p) => !fs.existsSync(path.join(nodeModules, ...p.split('/'))));
+    return { installed, version, missing };
   }
 
   function watermarkStatus() {

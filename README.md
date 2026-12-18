@@ -285,6 +285,17 @@ Zones are stored as percentages of the image dimensions, so they stay correctly 
 
 ---
 
+## Explainer videos
+
+**Admin → Vidéos** (`admin` accounts) turns an explanation into a short narrated video: an OpenAI-compatible AI writes the scenes, ElevenLabs reads them, Remotion renders the MP4 on the server (install it from the same page; the server needs the Chromium libraries listed in `nixpacks.toml`). A generated video is only published after you watch and approve it.
+
+Two engines:
+
+- **Studio 2027** (default): varied scenes chosen by the AI — introduction, key idea with an icon, animated figure with a progress ring, **the line highlighted on an example payslip**, steps, summary — in the site's palette and fonts; **Cleary on screen, its mouth following the voice**, blinking and swaying; **word-by-word captions** timed by ElevenLabs (estimated if timings are unavailable); modern transitions (soft fades, dynamic slides and wipes, or creative clock wipe and flip); **landscape 16:9 or vertical 9:16** for phones; your watermark.
+- **Classic**: the previous engine and its themes.
+
+"Install Remotion" installs `remotion`, `@remotion/cli`, `@remotion/transitions` and `@remotion/media-utils` at the same pinned version (and becomes "Update Remotion" when a package is missing).
+
 ## Cleary, the assistant
 
 A chat bubble at the bottom right of every public page (and a "Ask Cleary" call-out on the home page), set up in **Admin → Agent Cleary** (`admin` accounts).

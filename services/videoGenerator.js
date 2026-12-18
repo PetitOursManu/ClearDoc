@@ -8,6 +8,7 @@
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
+import { generateStudioScenes, generateTimedAudio, generateStudioTSX, STUDIO_PACKAGES } from './videoStudio.js';
 
 const FPS = 30;
 const WIDTH = 1920;
@@ -864,7 +865,7 @@ export function renderVideo({ componentName, slug, projectRoot, quality = 'high'
  * @param {string} params.projectRoot   Racine du projet ClearDoc (__dirname du server)
  * @returns {Promise<{ videoUrl: string, slug: string }>}
  */
-export async function generateVideoForDocument({ doc, getSetting, send, projectRoot, theme, accentColor, quality, bg }) {
+export async function generateVideoForDocument({ doc, getSetting, send, projectRoot, theme, accentColor, quality, bg, engine, format, captions, mascot, transitions }) {
   const videosCodeDir = path.join(projectRoot, 'src', 'videos');
   const rootPath = path.join(projectRoot, 'src', 'Root.tsx');
   const audioDir = path.join(projectRoot, 'data', 'audio');
@@ -899,6 +900,43 @@ export async function generateVideoForDocument({ doc, getSetting, send, projectR
   const slug = `${slugify(titre)}_${slugify(String(doc.id)).slice(0, 8)}`;
 
   send('fetch', `Document "${titre}" récupéré`, 10);
+
+  // Moteur « Studio 2027 » (par défaut) : Cleary animé, sous-titres, transitions, format vertical.
+  const videoEngine = engine || getSetting('VIDEO_ENGINE') || 'studio';
+  if (videoEngine === 'studio') {
+    const missing = STUDIO_PACKAGES.filter(p => !fs.existsSync(path.join(projectRoot, 'node_modules', ...p.split('/'))));
+    if (missing.length) {
+      throw new Error(`Il manque ${missing.join(', ')} : cliquez sur « Mettre à jour Remotion » avant de générer.`);
+    }
+    const flag = (v, key) => (v === undefined ? getSetting(key) !== '0' : Boolean(v));
+    send('ai', 'Écriture des scènes avec l’IA...', 20);
+    const scenes = await generateStudioScenes({
+      titre, description, apiKey: getSetting('AI_API_KEY'), baseUrl: getSetting('AI_API_BASE_URL'), model: getSetting('AI_MODEL'),
+    });
+    send('ai', `${scenes.length} scènes écrites`, 35);
+    send('audio', 'Voix-off et minutage des mots...', 40);
+    const timed = await generateTimedAudio({
+      scenes, slug, apiKey: getSetting('ELEVENLABS_API_KEY'), voiceId: getSetting('ELEVENLABS_VOICE_ID'), audioDir,
+    });
+    send('audio', 'Voix-off prête', 60);
+    send('tsx', 'Mise en scène...', 65);
+    const { componentName } = generateStudioTSX({
+      titre, scenes: timed, slug, videosDir: videosCodeDir,
+      options: {
+        format: format || getSetting('VIDEO_FORMAT') || 'landscape',
+        captions: flag(captions, 'VIDEO_CAPTIONS'),
+        mascot: flag(mascot, 'VIDEO_MASCOT'),
+        transitions: transitions || getSetting('VIDEO_TRANSITIONS') || 'dynamique',
+        accent: accent || '#E8744F',
+        watermark,
+      },
+    });
+    updateRoot({ videosDir: videosCodeDir, rootPath });
+    send('render', 'Rendu de la vidéo en cours (~2-4 min)...', 72);
+    await renderVideo({ componentName, slug, projectRoot, quality: videoQuality });
+    send('render', 'Vidéo rendue', 90);
+    return { videoUrl: `/data/videos/${slug}.mp4`, slug };
+  }
 
   // Étape 1 — Scènes via IA
   send('ai', 'Génération des scènes avec IA...', 20);
