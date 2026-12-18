@@ -60,6 +60,7 @@ TRUST_PROXY=            # Proxies whose X-Forwarded-For is trusted. Empty = priv
                         # addresses only (Traefik on Coolify, nginx on the same host). Can be a
                         # number of hops (1), true/false, or a list of addresses/subnets.
 DATA_DIR=               # Folder of the database, uploads and videos (default: data/)
+IMPORT_MAX_MB=          # Largest archive accepted by Admin → Export and import (default: 2048)
 CORS_ORIGINS=           # Other origins allowed to call the API with the session cookie,
                         # comma-separated. Empty (default) = none: the site and API share one server.
 ```
@@ -284,6 +285,15 @@ Zones are stored as percentages of the image dimensions, so they stay correctly 
 
 ---
 
+## Export and import
+
+**Admin → Export et import** (`admin` accounts) moves all of ClearDoc to another instance, or keeps a copy:
+
+- **Export**: one `.zip` with `cleardoc-export.json` (every table: explanations, categories, structures and their codes, payslips and zones, information blocks, PDFs and assignments, settings) and the files (`files/uploads`, `files/videos`, `files/branding`). Files are streamed, never loaded whole in memory. Admin accounts and API keys / secrets are **only included when you tick them**.
+- **Import**: send the archive → ClearDoc checks it and shows what it contains → tick "I understand" → it **writes a full backup of the current instance** in `data/backups/`, then replaces the content and the files. Without accounts in the archive, the current accounts stay; without keys, the current keys stay. With accounts, everybody signs in again.
+- The archive is treated as untrusted: only known tables and columns, file paths checked (no `../`), allowed extensions only, size limits (`IMPORT_MAX_MB`, 2048 by default), rich text and information blocks cleaned again.
+- **Server backups**: "Backup now" writes a full archive in `data/backups/`; download or delete it from the same page.
+
 ## Data persistence
 
 The `data/` folder (database + uploaded images) is listed in `.gitignore`. It will never be overwritten by a `git pull` or a code update.
@@ -429,6 +439,17 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `GET` | `/api/admin/login-logs` | `admin` | `limit`, `offset`, `failures=1` |
 | `GET` | `/api/auth/sessions` | Yes | The account's open sessions |
 | `POST` | `/api/auth/sessions/close-others` | Yes | Close the account's other sessions |
+
+### Export and import (`admin` accounts only)
+
+| Method | Route | Notes |
+|---|---|---|
+| `GET` | `/api/admin/export` | `accounts=1`, `secrets=1`: download the `.zip` |
+| `POST` | `/api/admin/import` | Field `archive`: checks it, returns `importId` and a summary (nothing replaced yet) |
+| `POST` | `/api/admin/import/:id/apply` | Backup, then replace; returns counts and the backup name |
+| `DELETE` | `/api/admin/import/:id` | Cancel |
+| `GET` / `POST` | `/api/admin/backups` | List / create a full backup in `data/backups/` |
+| `GET` / `DELETE` | `/api/admin/backups/:name` | Download / delete a backup |
 
 ### Admin accounts (`admin` accounts only)
 

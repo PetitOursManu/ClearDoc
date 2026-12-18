@@ -73,6 +73,7 @@
     "dotenv": "^17.3.1",
     "embla-carousel-react": "^8.3.0",
     "express": "^4.21.1",
+    "fflate": "^0.8.4",
     "input-otp": "^1.2.4",
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.446.0",

@@ -38,7 +38,7 @@ Livré : `/admin` avec menu latéral (tiroir sur mobile), tableau de bord, page 
 
 Options du site : masquer les boutons de langue, de thème, etc. ; année du copyright du pied de page.
 
-## Phase 4 — Refonte du site public (maquettes Mocky) · livrée
+## Phase 4 — Refonte du site public (maquettes Mocky) · PR #16
 
 Livré : maquette d'accueil dans Mocky (projet « ClearDoc — refonte 2027 »), palette et polices appliquées à tout le site, nouvelle page d'accueil, en-tête commun avec « Ma structure » sur toutes les pages, page « Informations et documents » avec blocs mis en page (polices, couleurs, dégradés, animations) et leur éditeur, responsive vérifié de 280 px à l'ordinateur.
 
@@ -49,7 +49,7 @@ Livré : maquette d'accueil dans Mocky (projet « ClearDoc — refonte 2027 »),
 - Bouton GitHub déplacé dans le pied de page.
 - Responsive revu : smartphones, smartphones pliants, tablettes, ordinateurs.
 
-## Phase 5 — Export et import
+## Phase 5 — Export et import · livrée
 
 Archive `.zip` : toutes les données (JSON) + fichiers envoyés + vidéos. Les clés d'API ne sont pas exportées par défaut. Import sur un nouveau ClearDoc avec aperçu avant remplacement.
 
