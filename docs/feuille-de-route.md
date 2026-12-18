@@ -49,11 +49,11 @@ Livré : maquette d'accueil dans Mocky (projet « ClearDoc — refonte 2027 »),
 - Bouton GitHub déplacé dans le pied de page.
 - Responsive revu : smartphones, smartphones pliants, tablettes, ordinateurs.
 
-## Phase 5 — Export et import · livrée
+## Phase 5 — Export et import · PR #17
 
 Archive `.zip` : toutes les données (JSON) + fichiers envoyés + vidéos. Les clés d'API ne sont pas exportées par défaut. Import sur un nouveau ClearDoc avec aperçu avant remplacement.
 
-## Phase 6 — Agent IA « Cleary »
+## Phase 6 — Agent IA « Cleary » · livrée
 
 - Bulle en bas à droite, mascotte Cleary (sprites fournis plus tard : repos, parle, réfléchit, ne comprend pas).
 - **Aucun accès au web, aucun outil** : il ne reçoit que les contenus ClearDoc (explications communes + celles de la structure choisie + infos de la structure). S'il ne trouve pas la réponse, il le dit.

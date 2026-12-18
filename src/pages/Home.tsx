@@ -6,6 +6,7 @@ import { Cleary } from '@/components/Cleary';
 import { useStructure } from '@/contexts/StructureContext';
 import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 import { useInView } from '@/hooks/useInView';
+import { openCleary, useAgentEnabled } from '@/components/AgentWidget';
 
 /** Bloc qui apparaît en douceur en arrivant à l'écran (rien si l'animation est réduite). */
 function Reveal({ children, delay = 0, className = '' }: { children: React.ReactNode; delay?: number; className?: string }) {
@@ -30,6 +31,7 @@ export function Home() {
   const location = useLocation();
   const { selected, structures } = useStructure();
   const { settings } = useSiteSettings();
+  const agent = useAgentEnabled();
 
   // Anciens liens directs (/#id) : l'explication est maintenant sur /explications.
   useEffect(() => {
@@ -123,6 +125,28 @@ export function Home() {
           ))}
         </div>
       </section>
+
+      {agent && (
+        <section id="cleary" className="px-4 sm:px-6 py-8 sm:py-10">
+          <Reveal>
+            <div className="rounded-3xl border-[3px] border-sand dark:border-border bg-card p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center gap-6">
+              <Cleary className="h-28 w-24 shrink-0" mood="happy" />
+              <div className="flex-1">
+                <h2 className="font-display text-2xl sm:text-3xl font-semibold">Une question ?</h2>
+                <p className="mt-2 text-lg leading-relaxed max-w-2xl">
+                  Cleary vous répond, en s'appuyant uniquement sur les informations de ClearDoc. S'il ne sait pas, il vous le dit.
+                </p>
+              </div>
+              <button
+                onClick={openCleary}
+                className="min-h-12 px-6 rounded-2xl bg-ink text-cream dark:bg-cream dark:text-ink text-lg font-bold hover:brightness-110 transition focus:outline-none focus-visible:ring-4 focus-visible:ring-coral/40"
+              >
+                Poser une question à Cleary
+              </button>
+            </div>
+          </Reveal>
+        </section>
+      )}
     </SiteLayout>
   );
 }

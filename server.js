@@ -22,6 +22,7 @@ import { createAccountsRouter } from './server/routes/accounts.js';
 import { createAdminRouter } from './server/routes/admin.js';
 import { createInfoRouter } from './server/routes/info.js';
 import { createBackupRouter } from './server/routes/backup.js';
+import { createAgentRouter } from './server/routes/agent.js';
 import { migrateInfoBlocks, createInfoBlocks } from './server/infoBlocks.js';
 import {
   securityHeaders, trustProxySetting, allowedCorsOrigins, migrateSanitizeDescriptions,
@@ -415,6 +416,14 @@ app.use(createAdminRouter({ db, actions: adminActions, sessions: auth.sessions, 
 
 app.use(createInfoRouter({
   db, blocks: createInfoBlocks(db), sessions: auth.sessions, access: structureAccess, requireAuth,
+}));
+
+// ============================================
+// ROUTES - CLEARY, L'AGENT (contenu de ClearDoc seulement, jamais le web : server/agent.js)
+// ============================================
+
+app.use(createAgentRouter({
+  db, getSetting, setSetting, sessions: auth.sessions, access: structureAccess, requireFullAdmin,
 }));
 
 // ============================================

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, BookOpen, Map, Building2, Users, Palette, Video, KeyRound, History, LogOut, Menu, ExternalLink,
-  Loader2, Shield, Newspaper, DatabaseBackup,
+  Loader2, Shield, Newspaper, DatabaseBackup, Bot,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
@@ -35,6 +35,7 @@ export const ADMIN_NAV: { title: string; items: NavItem[] }[] = [
     title: 'Site',
     items: [
       { to: '/admin/site', label: 'Apparence et options', icon: Palette, full: true },
+      { to: '/admin/agent', label: 'Agent Cleary', icon: Bot, full: true },
       { to: '/admin/video-generator', label: 'Vidéos', icon: Video, full: true },
     ],
   },

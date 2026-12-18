@@ -11,6 +11,7 @@ import { LanguageToggle } from '@/components/LanguageToggle';
 import { SiteFooter } from '@/components/SiteFooter';
 import { UnlockDialog } from '@/components/StructurePicker';
 import { Cleary } from '@/components/Cleary';
+import { AgentWidget } from '@/components/AgentWidget';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
 import { useSiteSettings } from '@/contexts/SiteSettingsContext';
@@ -210,6 +211,7 @@ export function SiteLayout({ children, wide = false }: { children: ReactNode; wi
         {children}
       </main>
       <SiteFooter />
+      <AgentWidget />
     </div>
   );
 }
