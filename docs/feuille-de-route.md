@@ -20,7 +20,7 @@ Choix validés (18/12/2026) :
 - HTML des descriptions nettoyé côté serveur (indispensable avant d'ouvrir des sous-comptes).
 - Suppression de l'ancienne configuration CouchDB (`vercel.json`, `.env.example`).
 
-## Phase 2 — Structures, sous-admins et fiches de paie multiples · livrée
+## Phase 2 — Structures, sous-admins et fiches de paie multiples · PR #14
 
 Livré : rôle `structure_admin` (ClearDoc et Kosmy Board), droits vérifiés côté serveur sur chaque écriture, code d'accès par structure (cookie 30 jours, PDF protégés aussi), explications/fiches/PDF propres à une structure, plusieurs fiches de paie avec un bouton par type, page « Comptes administrateurs », structure choisie mémorisée (sélecteur provisoire dans les pages, l'en-tête vient en phase 4).
 
@@ -30,7 +30,9 @@ Livré : rôle `structure_admin` (ClearDoc et Kosmy Board), droits vérifiés c�
 - Plusieurs fiches de paie par structure (« Cadre », « Non-cadre », « Apprenti »…) ; une structure sans fiche utilise les fiches par défaut.
 - Contrôle d'accès vérifié côté serveur sur chaque écriture, avec tests.
 
-## Phase 3 — Panneau d'administration unifié
+## Phase 3 — Panneau d'administration unifié · livrée
+
+Livré : `/admin` avec menu latéral (tiroir sur mobile), tableau de bord, page Explications, Apparence et options (boutons masquables, année et texte du pied de page, lien GitHub dans le pied de page, langue par défaut), journal de connexion, sessions ouvertes dans « Mon compte ».
 
 `/admin` avec un menu latéral : tableau de bord, explications, fiches de paie, structures, informations et documents, comptes, apparence et options, agent IA, vidéos, Kosmy Board, export/import, journal de connexion, mon compte.
 

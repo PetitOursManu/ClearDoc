@@ -35,7 +35,7 @@ export function AdminLogin() {
 
   // Si déjà connecté, rediriger vers l'accueil
   if (isAdmin) {
-    return <Navigate to="/" replace />;
+    return <Navigate to="/admin" replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -45,7 +45,7 @@ export function AdminLogin() {
 
     try {
       await login(username, password);
-      navigate('/');
+      navigate('/admin');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de connexion');
     } finally {

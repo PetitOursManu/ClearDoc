@@ -118,17 +118,26 @@ The app is now available at `http://localhost:3001`. Express serves both the fro
 
 ## Admin interface
 
-A small shield icon in the top-right corner of the app links to `/admin/login`.
+A small shield icon in the top-right corner of the app links to `/admin/login`. Once signed in, the **Administration** button opens the admin panel (`/admin`), with a side menu (a drawer on phones and tablets):
 
-Once logged in:
-- Your username appears in the header
-- A **Logout** button is visible
-- Each entry shows **Edit** and **Delete** buttons
-- An **Add entry** button appears in the list
-- Category badges show **rename** (pencil) and **delete** (×) icons
-- A **New** button lets you create additional categories
-- The key icon opens **My account** (`/admin/compte`), where you change your password
-- The people icon opens **Admin accounts** (`/admin/comptes`, `admin` accounts only): create an account (`admin` or structure admin), choose the structures of a structure admin, disable an account, give it a new password, delete it
+| Page | Path | Who |
+|---|---|---|
+| Dashboard (figures, warnings) | `/admin` | everyone |
+| Explanations (search, filters, edit, categories) | `/admin/explications` | everyone (categories: `admin`) |
+| Payslips | `/admin/payslip-map` | everyone |
+| Structures and documents | `/admin/pdf-manager` | everyone |
+| Appearance and options | `/admin/site` | `admin` |
+| Videos | `/admin/video-generator` | `admin` |
+| Accounts | `/admin/comptes` | `admin` |
+| Kosmy Board | `/admin/kosmy-board` | everyone (settings: `admin`) |
+| Sign-in log | `/admin/journal` | `admin` |
+| My account (password, open sessions) | `/admin/compte` | everyone |
+
+Explanations can still be edited in place from the public list (Edit / Delete buttons on the entries the account manages).
+
+### Appearance and options
+
+`admin` accounts choose what visitors see: the language button, the dark-mode button, the interactive payslip and the information pages, the Cleary agent, the "figures are examples" notice, the GitHub link (in the footer, with its address), the subtitle, the default language, and the footer: copyright year (automatic or a chosen year / period such as `2024-2027`) and text.
 
 ### Two kinds of admin accounts
 
@@ -382,6 +391,17 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `PATCH` / `DELETE` | `/api/pdf-files/:id` | Yes | Rename or delete (shared: `admin` accounts; own: its structure's admins) |
 | `GET` | `/api/company-pdfs` | Yes | Assignments of the account's structures |
 | `POST` / `DELETE` | `/api/company-pdfs`… | Yes | Assign / remove, on the account's structures only |
+
+### Admin panel
+
+| Method | Route | Auth required | Notes |
+|---|---|---|---|
+| `GET` | `/api/site-settings` | No | Site options, with `footerYearShown` |
+| `PUT` | `/api/admin/site-settings` | `admin` | Save options (unknown keys ignored, values checked) |
+| `GET` | `/api/admin/overview` | Yes | Dashboard figures and warnings, for the account's scope |
+| `GET` | `/api/admin/login-logs` | `admin` | `limit`, `offset`, `failures=1` |
+| `GET` | `/api/auth/sessions` | Yes | The account's open sessions |
+| `POST` | `/api/auth/sessions/close-others` | Yes | Close the account's other sessions |
 
 ### Admin accounts (`admin` accounts only)
 

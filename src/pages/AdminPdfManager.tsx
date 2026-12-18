@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, Plus, Trash2, Pencil, X, Upload, FileText, Building2, Loader2, AlertCircle, ChevronDown, ChevronUp,
+  Plus, Trash2, Pencil, X, Upload, FileText, Building2, Loader2, AlertCircle, ChevronDown, ChevronUp,
   Lock, Settings2, Wand2, CheckCircle2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -14,7 +14,6 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
 import {
@@ -309,7 +308,7 @@ export function AdminPdfManager() {
 
   if (authLoading || loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
+      <div className="py-24 flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
       </div>
     );
@@ -318,23 +317,7 @@ export function AdminPdfManager() {
   const manageable = companies.filter(c => canManage(c.id));
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm border-b dark:border-slate-800 sticky top-0 z-10 shadow-sm">
-        <div className="px-4 py-4 max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="icon" onClick={() => navigate('/')} title="Retour">
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <button onClick={() => navigate('/')} className="flex items-center gap-2 hover:opacity-80 transition-opacity">
-              <div className="bg-white rounded-lg p-2 shadow-sm">
-                <img src="https://i.postimg.cc/YCNJPVd6/Clear-Doc.png" alt="ClearDoc Logo" className="h-6 w-6 object-contain" />
-              </div>
-              <span className="text-xl font-bold text-gray-900 dark:text-gray-100">ClearDoc</span>
-            </button>
-          </div>
-          <ThemeToggle />
-        </div>
-      </header>
+    <div className="w-full">
 
       <main className="px-4 py-8 max-w-7xl mx-auto">
         <div className="mb-8">

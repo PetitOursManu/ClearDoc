@@ -1,11 +1,50 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, AlertCircle, CheckCircle2, KeyRound, Loader2, Shield } from 'lucide-react';
+import { AlertCircle, CheckCircle2, KeyRound, Loader2, Shield } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { useAuth } from '@/contexts/AuthContext';
+import { closeOtherSessions, getMySessions, MySession } from '@/config/apiConfig';
+
+/** Appareil lisible à partir du navigateur déclaré. */
+function deviceOf(ua: string | null) {
+  if (!ua) return 'Appareil inconnu';
+  const os = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'iPhone / iPad' : /Windows/i.test(ua) ? 'Windows'
+    : /Mac OS/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'Autre';
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Navigateur';
+  return `${browser} · ${os}`;
+}
+
+/** Sessions ouvertes du compte, et déconnexion des autres appareils. */
+function SessionsCard() {
+  const [sessions, setSessions] = useState<MySession[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+  const load = () => getMySessions().then(r => setSessions(r.sessions)).catch(() => setSessions([]));
+  useEffect(() => { load(); }, []);
+  const closeOthers = async () => {
+    const r = await closeOtherSessions();
+    setMessage(r.closed ? `${r.closed} autre(s) session(s) fermée(s).` : 'Aucune autre session ouverte.');
+    load();
+  };
+  return (
+    <section className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5 space-y-3">
+      <h2 className="font-semibold">Mes sessions ouvertes</h2>
+      <ul className="divide-y dark:divide-slate-800 text-sm">
+        {sessions.map((s, i) => (
+          <li key={i} className="py-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium">{deviceOf(s.userAgent)}</span>
+            {s.current && <span className="text-xs rounded-full bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 px-2 py-0.5">cet appareil</span>}
+            <span className="text-xs text-muted-foreground font-mono">{s.ip ?? ''}</span>
+            <span className="text-xs text-muted-foreground ml-auto">Actif le {new Date(s.lastSeenAt).toLocaleString('fr-FR')}</span>
+          </li>
+        ))}
+      </ul>
+      {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
+      <Button variant="outline" onClick={closeOthers} disabled={sessions.length < 2}>Déconnecter mes autres appareils</Button>
+    </section>
+  );
+}
 
 const SECTION = 'bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5';
 const PASSWORD_MIN_LENGTH = 10;
@@ -61,30 +100,14 @@ export function AccountSettings() {
 
   if (authLoading || !isAdmin) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="py-24 flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm border-b dark:border-slate-800 sticky top-0 z-10 shadow-sm">
-        <div className="px-4 py-4 max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="icon" onClick={() => navigate('/')} title="Retour">
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <button onClick={() => navigate('/')} className="flex items-center gap-2 hover:opacity-80 transition-opacity">
-              <div className="bg-white rounded-lg p-2 shadow-sm">
-                <img src="https://i.postimg.cc/YCNJPVd6/Clear-Doc.png" alt="ClearDoc Logo" className="h-6 w-6 object-contain" />
-              </div>
-              <span className="text-xl font-bold text-gray-900 dark:text-gray-100">ClearDoc</span>
-            </button>
-          </div>
-          <ThemeToggle />
-        </div>
-      </header>
+    <div className="w-full">
 
       <main className="px-4 py-8 max-w-xl mx-auto space-y-6">
         <div>
@@ -161,6 +184,7 @@ export function AccountSettings() {
           </Button>
         </form>
         )}
+        <SessionsCard />
       </main>
     </div>
   );

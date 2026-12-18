@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Github, AlertCircle, Plus, LogOut, Shield, Image, Map, Building2, Files, Video, KeyRound, Users, Lock } from 'lucide-react';
+import { AlertCircle, Plus, LogOut, Shield, Image, Building2, Lock, LayoutDashboard } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import { SearchBar } from '@/components/SearchBar';
 import { CategoryFilter } from '@/components/CategoryFilter';
@@ -10,7 +10,8 @@ import { EditDialog } from '@/components/EditDialog';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
-import { KosmyBoardMark } from '@/components/KosmyBoardMark';
+import { SiteFooter } from '@/components/SiteFooter';
+import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 import { StructurePicker, UnlockDialog } from '@/components/StructurePicker';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -33,6 +34,7 @@ function App() {
   const { t } = useLanguage();
   const { isAdmin, isFullAdmin, canManage, username, role, structureIds, logout, loading: authLoading } = useAuth();
   const { selectedId, selected, structures, accessVersion } = useStructure();
+  const { settings } = useSiteSettings();
   const navigate = useNavigate();
   const {
     data: initialPayslipItems, loading: dataLoading, error: dataError, locked,
@@ -200,12 +202,12 @@ function App() {
               <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
                 {t('header.title')}
               </h1>
-              <p className="text-sm text-muted-foreground">{t('header.subtitle')}</p>
+              <p className="text-sm text-muted-foreground">{settings.siteSubtitle || t('header.subtitle')}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <ThemeToggle />
-            <LanguageToggle />
+            {settings.showThemeToggle && <ThemeToggle />}
+            {settings.showLanguageToggle && <LanguageToggle />}
             {isAdmin ? (
               <>
                 <span
@@ -216,62 +218,13 @@ function App() {
                   {username}
                 </span>
                 <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => navigate('/admin/payslip-map')}
-                  title="Gérer la fiche de paie interactive"
-                  className="text-muted-foreground hover:text-foreground"
+                  variant="default"
+                  size="sm"
+                  onClick={() => navigate('/admin')}
+                  className="gap-1.5"
                 >
-                  <Map className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => navigate('/admin/pdf-manager')}
-                  title="Gérer les documents PDF"
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <Files className="h-4 w-4" />
-                </Button>
-                {isFullAdmin && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => navigate('/admin/video-generator')}
-                    title="Génération vidéo"
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    <Video className="h-4 w-4" />
-                  </Button>
-                )}
-                {isFullAdmin && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => navigate('/admin/comptes')}
-                    title="Comptes administrateurs"
-                    className="text-muted-foreground hover:text-foreground"
-                  >
-                    <Users className="h-4 w-4" />
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => navigate('/admin/kosmy-board')}
-                  title={t('kosmy.nav')}
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <KosmyBoardMark className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => navigate('/admin/compte')}
-                  title="Mon compte"
-                  className="text-muted-foreground hover:text-foreground"
-                >
-                  <KeyRound className="h-4 w-4" />
+                  <LayoutDashboard className="h-4 w-4" />
+                  <span className="hidden sm:inline">Administration</span>
                 </Button>
                 <Button variant="outline" size="sm" onClick={handleLogout} title="Déconnexion">
                   <LogOut className="h-4 w-4 mr-1" />
@@ -289,34 +242,26 @@ function App() {
                 <Shield className="h-4 w-4" />
               </Button>
             )}
-            <a
-              href="https://github.com/PetitOursManu/ClearDoc"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-muted-foreground hover:text-primary transition-colors"
-            >
-              <Github className="h-6 w-6" />
-            </a>
           </div>
         </div>
       </div>
 
       <div className="border-t dark:border-slate-800">
         <div className="px-4 py-1.5 max-w-7xl mx-auto flex items-center gap-1">
-          <button
+          {settings.showPayslipPage && <button
             onClick={() => navigate('/fiche-de-paie')}
             className="flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <Image className="h-4 w-4" />
             {t('nav.payslip')}
-          </button>
-          <button
+          </button>}
+          {settings.showInfoPage && <button
             onClick={() => navigate('/documents')}
             className="flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <Building2 className="h-4 w-4" />
             {t('nav.documents')}
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -343,11 +288,7 @@ function App() {
           <main className="flex-1 w-full">
             <PayslipDetail item={selectedItem} onBack={handleBack} isAdmin={canEdit(selectedItem)} onEdit={handleEdit} />
           </main>
-          <footer className="bg-white dark:bg-slate-900 border-t dark:border-slate-800 mt-20">
-            <div className="px-4 py-8 max-w-7xl mx-auto text-center text-muted-foreground">
-              <p className="text-sm">{t('footer.copyright')}</p>
-            </div>
-          </footer>
+          <SiteFooter />
         </div>
 
         <EditDialog
@@ -447,11 +388,7 @@ function App() {
           </div>
         </main>
 
-        <footer className="bg-white dark:bg-slate-900 border-t dark:border-slate-800 mt-20">
-          <div className="px-4 py-8 max-w-7xl mx-auto text-center text-muted-foreground">
-            <p className="text-sm">{t('footer.copyright')}</p>
-          </div>
-        </footer>
+        <SiteFooter />
 
         <EditDialog
           item={editingItem}

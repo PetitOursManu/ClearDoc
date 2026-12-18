@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, ReactNode } from 'react';
+import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 
 type Language = 'fr' | 'en';
 
@@ -217,8 +218,31 @@ const translations = {
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
+const LANG_KEY = 'cleardoc.lang';
+
+function storedLanguage(): Language | null {
+  try {
+    const v = localStorage.getItem(LANG_KEY);
+    return v === 'fr' || v === 'en' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguage] = useState<Language>('fr');
+  const { settings, loaded } = useSiteSettings();
+  const [chosen, setChosen] = useState<Language | null>(storedLanguage);
+
+  // Langue choisie par le visiteur ; sinon (ou si le bouton des langues est masqué)
+  // la langue par défaut réglée dans l'admin.
+  const language: Language = settings.showLanguageToggle && chosen ? chosen : (loaded ? settings.defaultLanguage : chosen ?? 'fr');
+
+  const setLanguage = (lang: Language) => {
+    setChosen(lang);
+    try { localStorage.setItem(LANG_KEY, lang); } catch { /* stockage indisponible */ }
+  };
+
+  useEffect(() => { document.documentElement.lang = language; }, [language]);
 
   const t = (key: string): string => {
     return translations[language][key as keyof typeof translations.fr] || key;

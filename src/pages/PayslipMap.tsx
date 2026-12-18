@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { useNavigate, Navigate } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import {
-  Loader2, Upload, Trash2, Pencil, X, ArrowLeft, AlertCircle, Image, Plus, Building2, Lock,
+  Loader2, Upload, Trash2, Pencil, X, AlertCircle, Image, Plus, Building2, Lock,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,7 +11,6 @@ import {
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useAuth } from '@/contexts/AuthContext';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import {
   createPayslipZone, updatePayslipZone, deletePayslipZone, getAdminDocuments, getAdminPayslipModels,
   getAdminCompanies, getModelZones, createPayslipModel, updatePayslipModel, deletePayslipModel,
@@ -25,7 +24,6 @@ const DEFAULTS = '__defaults__';
 
 export function PayslipMap() {
   const { isAdmin, isFullAdmin, canManage, loading: authLoading } = useAuth();
-  const navigate = useNavigate();
 
   const [models, setModels] = useState<PayslipModel[]>([]);
   const [structures, setStructures] = useState<Structure[]>([]);
@@ -266,7 +264,7 @@ export function PayslipMap() {
 
   if (authLoading || (isAdmin && loading)) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="py-24 flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
       </div>
     );
@@ -276,26 +274,7 @@ export function PayslipMap() {
   const canCreate = isFullAdmin || structures.some(s => canManage(s.id));
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm border-b dark:border-slate-800 sticky top-0 z-10 shadow-sm">
-        <div className="px-4 py-4 max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Button variant="ghost" size="icon" onClick={() => navigate('/')} title="Retour">
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <div className="flex items-center gap-2">
-              <div className="bg-white rounded-lg p-2 shadow-sm">
-                <img src="https://i.postimg.cc/YCNJPVd6/Clear-Doc.png" alt="ClearDoc" className="h-6 w-6 object-contain" />
-              </div>
-              <div>
-                <h1 className="text-lg font-bold text-gray-900 dark:text-gray-100">Fiches de paie interactives</h1>
-                <p className="text-xs text-muted-foreground">Une fiche par type de poste, par défaut ou par structure</p>
-              </div>
-            </div>
-          </div>
-          <ThemeToggle />
-        </div>
-      </header>
+    <div className="w-full">
 
       <main className="px-4 py-8 max-w-7xl mx-auto">
         {error && (
