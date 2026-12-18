@@ -286,9 +286,9 @@ export function PayslipMap() {
         )}
 
         {/* Fiches */}
-        <section className="mb-6 bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-4 space-y-4">
+        <section className="mb-6 bg-card rounded-xl shadow-sm border border-border p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-semibold text-gray-900 dark:text-gray-100">Fiches</h2>
+            <h2 className="font-semibold text-foreground">Fiches</h2>
             {canCreate && (
               <Button size="sm" onClick={openCreateModel} className="gap-2">
                 <Plus className="h-4 w-4" />
@@ -315,7 +315,7 @@ export function PayslipMap() {
                       className={`min-h-10 px-4 py-1.5 rounded-full text-sm font-medium border-2 transition-colors flex items-center gap-1.5 ${
                         m.id === activeId
                           ? 'bg-primary text-primary-foreground border-primary'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:border-primary/60'
+                          : 'bg-card border-slate-200 dark:border-slate-700 hover:border-primary/60'
                       }`}
                     >
                       {!m.editable && <Lock className="h-3.5 w-3.5 opacity-70" aria-label="lecture seule" />}
@@ -329,7 +329,7 @@ export function PayslipMap() {
         </section>
 
         {!active ? (
-          <div className="text-center py-16 bg-white dark:bg-slate-900 rounded-xl shadow-sm border-2 border-dashed border-slate-300 dark:border-slate-700">
+          <div className="text-center py-16 bg-card rounded-xl shadow-sm border-2 border-dashed border-slate-300 dark:border-slate-700">
             <Image className="h-16 w-16 mx-auto mb-4 text-muted-foreground opacity-40" />
             <p className="text-muted-foreground">Créez une fiche pour commencer.</p>
           </div>
@@ -367,9 +367,9 @@ export function PayslipMap() {
             </div>
 
             {!active.imageUrl ? (
-              <div className="text-center py-16 bg-white dark:bg-slate-900 rounded-xl shadow-sm border-2 border-dashed border-slate-300 dark:border-slate-700">
+              <div className="text-center py-16 bg-card rounded-xl shadow-sm border-2 border-dashed border-slate-300 dark:border-slate-700">
                 <Image className="h-16 w-16 mx-auto mb-4 text-muted-foreground opacity-40" />
-                <h3 className="text-xl font-semibold mb-2 dark:text-gray-100">Aucune image</h3>
+                <h3 className="text-xl font-semibold mb-2 ">Aucune image</h3>
                 <p className="text-muted-foreground">
                   {editable ? "Envoyez l'image de cette fiche de paie pour y dessiner des zones cliquables." : 'Cette fiche n’a pas encore d’image.'}
                 </p>
@@ -380,7 +380,7 @@ export function PayslipMap() {
                   {editable && (
                     <p className="text-sm text-muted-foreground mb-2">Glissez sur l'image (souris ou doigt) pour dessiner une zone cliquable.</p>
                   )}
-                  <div className="bg-white dark:bg-slate-900 rounded-xl shadow-lg overflow-hidden">
+                  <div className="bg-card rounded-xl shadow-lg overflow-hidden">
                     <div
                       ref={containerRef}
                       className="relative"
@@ -425,8 +425,8 @@ export function PayslipMap() {
                 </div>
 
                 <div className="w-full lg:w-72 shrink-0">
-                  <div className="bg-white dark:bg-slate-900 rounded-xl shadow-lg p-4">
-                    <h3 className="font-semibold text-gray-900 dark:text-gray-100 mb-4">Zones ({zones.length})</h3>
+                  <div className="bg-card rounded-xl shadow-lg p-4">
+                    <h3 className="font-semibold text-foreground mb-4">Zones ({zones.length})</h3>
                     {zones.length === 0 ? (
                       <p className="text-sm text-muted-foreground text-center py-8">Aucune zone.</p>
                     ) : (

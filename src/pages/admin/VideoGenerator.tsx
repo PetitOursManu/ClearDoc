@@ -453,7 +453,7 @@ export function VideoGenerator() {
             <Video className="h-6 w-6 text-blue-600 dark:text-blue-400" />
           </div>
           <div>
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100">Génération vidéo</h1>
+            <h1 className="text-3xl font-bold text-foreground">Génération vidéo</h1>
             <p className="text-muted-foreground">Créez automatiquement des vidéos explicatives pour vos documents.</p>
           </div>
         </div>
@@ -470,8 +470,8 @@ export function VideoGenerator() {
 
         <div className="space-y-6">
           {/* Section 1 — Paramètres API */}
-          <section className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1 flex items-center gap-2">
+          <section className="bg-card rounded-xl shadow-sm border border-border p-5">
+            <h2 className="text-lg font-semibold text-foreground mb-1 flex items-center gap-2">
               <Settings className="h-5 w-5 text-muted-foreground" />
               Paramètres API
             </h2>
@@ -516,9 +516,9 @@ export function VideoGenerator() {
           </section>
 
           {/* Section 2 — Remotion */}
-          <section className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5">
+          <section className="bg-card rounded-xl shadow-sm border border-border p-5">
             <div className="flex items-center justify-between mb-1">
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
+              <h2 className="text-lg font-semibold text-foreground flex items-center gap-2">
                 <Video className="h-5 w-5 text-muted-foreground" />
                 Remotion
               </h2>
@@ -560,8 +560,8 @@ export function VideoGenerator() {
           </section>
 
           {/* Section — Apparence des vidéos */}
-          <section className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1 flex items-center gap-2">
+          <section className="bg-card rounded-xl shadow-sm border border-border p-5">
+            <h2 className="text-lg font-semibold text-foreground mb-1 flex items-center gap-2">
               <Palette className="h-5 w-5 text-muted-foreground" />
               Apparence des vidéos
             </h2>
@@ -789,8 +789,8 @@ export function VideoGenerator() {
           </section>
 
           {/* Section 3 — Générer une vidéo */}
-          <section className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1 flex items-center gap-2">
+          <section className="bg-card rounded-xl shadow-sm border border-border p-5">
+            <h2 className="text-lg font-semibold text-foreground mb-1 flex items-center gap-2">
               <Sparkles className="h-5 w-5 text-muted-foreground" />
               Générer une vidéo
             </h2>
@@ -844,10 +844,10 @@ export function VideoGenerator() {
                     Dernière vidéo générée mais non validée — vous pouvez la valider ou la rejeter.
                   </div>
                 )}
-                <p className="text-sm font-medium text-gray-900 dark:text-gray-100">
+                <p className="text-sm font-medium text-foreground">
                   Aperçu — validez pour publier la vidéo sur la fiche (sous le titre, au-dessus de la description).
                 </p>
-                <video key={videoBust} controls className="w-full rounded-xl border border-slate-200 dark:border-slate-800">
+                <video key={videoBust} controls className="w-full rounded-xl border border-slate-200">
                   <source src={`${resultVideoUrl}?t=${videoBust}`} type="video/mp4" />
                 </video>
 
@@ -881,11 +881,11 @@ export function VideoGenerator() {
 
           {/* Vidéos existantes */}
           {videos.length > 0 && (
-            <section className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5">
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">Vidéos générées</h2>
+            <section className="bg-card rounded-xl shadow-sm border border-border p-5">
+              <h2 className="text-lg font-semibold text-foreground mb-4">Vidéos générées</h2>
               <div className="space-y-2">
                 {videos.map(v => (
-                  <div key={v.documentId} className="flex items-center gap-3 p-3 rounded-lg border border-slate-100 dark:border-slate-800 group">
+                  <div key={v.documentId} className="flex items-center gap-3 p-3 rounded-lg border border-border group">
                     <Video className="h-4 w-4 text-blue-500 shrink-0" />
                     <span className="flex-1 text-sm font-medium truncate">{v.title || '(sans titre)'}</span>
                     <a href={v.videoUrl} target="_blank" rel="noopener noreferrer" className="text-xs text-muted-foreground hover:text-blue-500">

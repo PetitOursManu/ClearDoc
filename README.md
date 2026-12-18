@@ -239,6 +239,23 @@ Descriptions are stored as HTML in the database. They are rendered with full for
 
 ---
 
+## Public site
+
+The look comes from a Mocky mock-up (warm and reassuring: cream, peach, sage and soft blue; Fredoka and Nunito fonts, self-hosted; Cleary the mascot, a smiling payslip). Every page shares the same header (menu, **My structure** button to switch structure anywhere, dark mode and language buttons if enabled) and footer (copyright year and GitHub link set in the admin).
+
+| Page | Path |
+|---|---|
+| Home: pick your structure, then what you want to do | `/` |
+| Explanations of the payslip lines (search, categories, videos) | `/explications` (old `/#id` links still work) |
+| Interactive payslip (one button per payslip type) | `/fiche-de-paie` |
+| Information and documents of the chosen structure | `/informations` (`/documents` redirects there) |
+
+The layout adapts from folded-phone cover screens (280 px) to large screens, including unfolded phones, tablets, and dual-screen devices (the home page avoids the hinge). Animations are switched off for visitors who ask their device for less motion.
+
+### Information blocks
+
+Each structure (and the whole group) has its own **information** page, laid out by its admins in **Admin → Informations**: text (rich editor), callout (info, good news, warning, tip), useful links, contact (phone and email are tappable), image (upload or https address, with a description for people who cannot see it), button, divider. Each block has its own style: background (palette colours, any colour, gradient), text colour, text and title fonts (Nunito, Fredoka, Lexend, Merriweather, Playfair Display, Caveat), size, alignment, width (full, two thirds, half, third), corners, shadow, appear animation (rise, fade, zoom, slide, bounce, or continuous float / breathe) with a delay, and an emoji before the title. A live preview shows the result; blocks can be hidden, reordered and deleted. Everything is checked again by the server (cleaned HTML, safe links only, closed lists of fonts and animations).
+
 ## Structures
 
 A structure is a company or site of the group. Visitors pick theirs (the choice is remembered in the browser) and then see the shared content plus the structure's own content.
@@ -391,6 +408,16 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `PATCH` / `DELETE` | `/api/pdf-files/:id` | Yes | Rename or delete (shared: `admin` accounts; own: its structure's admins) |
 | `GET` | `/api/company-pdfs` | Yes | Assignments of the account's structures |
 | `POST` / `DELETE` | `/api/company-pdfs`… | Yes | Assign / remove, on the account's structures only |
+
+### Information blocks
+
+| Method | Route | Auth required | Notes |
+|---|---|---|---|
+| `GET` | `/api/info-blocks` | No | `?structure=`: `common` and `own` visible blocks (`locked` without the code) |
+| `GET` | `/api/admin/info-blocks` | Yes | Blocks the account sees, with `editable` |
+| `POST` | `/api/info-blocks` | Yes | `structureId` (empty = common, `admin` accounts), `type`, `title`, `content`, `style`, `visible` |
+| `PATCH` / `DELETE` | `/api/info-blocks/:id` | Yes | Its structure's admins (common: `admin` accounts) |
+| `POST` | `/api/info-blocks/reorder` | Yes | `structureId`, `ids` (every block of that structure, in the new order) |
 
 ### Admin panel
 

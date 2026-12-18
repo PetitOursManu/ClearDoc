@@ -9,12 +9,29 @@ export default {
   ],
   theme: {
     extend: {
+      screens: {
+        // Petits écrans (écran extérieur d'un pliant ~280-344 px) et grands téléphones.
+        xs: '400px',
+      },
+      fontFamily: {
+        sans: ['Nunito', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
+        display: ['Fredoka', 'Nunito', 'system-ui', 'sans-serif'],
+      },
       borderRadius: {
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
       },
       colors: {
+        // Palette ClearDoc 2027 (maquette Mocky).
+        cream: '#FFF8EE',
+        peach: '#FFD9BF',
+        sage: '#B9CDB4',
+        sky: '#BFD8EC',
+        ink: '#2B3446',
+        coral: '#E8744F',
+        sand: '#EADBC6',
+        forest: '#3F7A5C',
         background: 'hsl(var(--background))',
         foreground: 'hsl(var(--foreground))',
         card: {

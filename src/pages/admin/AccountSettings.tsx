@@ -28,7 +28,7 @@ function SessionsCard() {
     load();
   };
   return (
-    <section className="bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5 space-y-3">
+    <section className="bg-card rounded-xl shadow-sm border border-border p-5 space-y-3">
       <h2 className="font-semibold">Mes sessions ouvertes</h2>
       <ul className="divide-y dark:divide-slate-800 text-sm">
         {sessions.map((s, i) => (
@@ -46,7 +46,7 @@ function SessionsCard() {
   );
 }
 
-const SECTION = 'bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5';
+const SECTION = 'bg-card rounded-xl shadow-sm border border-border p-5';
 const PASSWORD_MIN_LENGTH = 10;
 
 /** Mon compte : changement du mot de passe (coupe les autres sessions ouvertes). */
@@ -111,7 +111,7 @@ export function AccountSettings() {
 
       <main className="px-4 py-8 max-w-xl mx-auto space-y-6">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Mon compte</h1>
+          <h1 className="text-2xl font-bold text-foreground">Mon compte</h1>
           <p className="text-sm text-muted-foreground mt-1 flex items-center gap-1.5">
             <Shield className="h-3.5 w-3.5" />
             {username} · {role === 'structure_admin' ? 'Administrateur de structure' : 'Administrateur principal'}

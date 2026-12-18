@@ -343,10 +343,12 @@ export function createAdminActions(o) {
   /** Ce qui appartient encore à la structure (explications, fiches de paie, documents). */
   function companyContent(id) {
     const n = (sql) => db.prepare(sql).get(id).n;
+    const hasBlocks = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'info_blocks'").get();
     return {
       documents: n('SELECT COUNT(*) AS n FROM documents WHERE structure_id = ?'),
       models: n('SELECT COUNT(*) AS n FROM payslip_models WHERE structure_id = ?'),
       pdfs: n('SELECT COUNT(*) AS n FROM pdf_files WHERE structure_id = ?'),
+      blocks: hasBlocks ? n('SELECT COUNT(*) AS n FROM info_blocks WHERE structure_id = ?') : 0,
     };
   }
 
@@ -358,9 +360,9 @@ export function createAdminActions(o) {
     const existing = db.prepare('SELECT * FROM companies WHERE id = ?').get(id);
     if (!existing) fail(404, 'company_not_found', 'Entreprise non trouvée');
     const c = companyContent(id);
-    if (c.documents + c.models + c.pdfs > 0) {
+    if (c.documents + c.models + c.pdfs + c.blocks > 0) {
       fail(409, 'company_not_empty',
-        `Cette structure a encore ${c.documents} explication(s), ${c.models} fiche(s) de paie et ${c.pdfs} document(s) : supprimez-les d'abord`,
+        `Cette structure a encore ${c.documents} explication(s), ${c.models} fiche(s) de paie, ${c.pdfs} document(s) et ${c.blocks} bloc(s) d'informations : supprimez-les d'abord`,
         c);
     }
     db.transaction(() => {

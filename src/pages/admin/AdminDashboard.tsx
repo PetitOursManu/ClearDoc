@@ -5,7 +5,7 @@ import { AdminPageHeader } from '@/components/admin/AdminLayout';
 import { useAuth } from '@/contexts/AuthContext';
 import { getAdminOverview, AdminOverview } from '@/config/apiConfig';
 
-const CARD = 'bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-800';
+const CARD = 'bg-card rounded-2xl shadow-sm border border-border';
 
 function Stat({ to, icon: Icon, label, value, hint }: {
   to: string; icon: React.ComponentType<{ className?: string }>; label: string; value: number | string; hint?: string;

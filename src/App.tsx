@@ -1,18 +1,16 @@
 import { useState, useMemo, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertCircle, Plus, LogOut, Shield, Image, Building2, Lock, LayoutDashboard } from 'lucide-react';
+import { AlertCircle, Plus, Lock } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import { SearchBar } from '@/components/SearchBar';
 import { CategoryFilter } from '@/components/CategoryFilter';
 import { PayslipCard } from '@/components/PayslipCard';
 import { PayslipDetail } from '@/components/PayslipDetail';
 import { EditDialog } from '@/components/EditDialog';
-import { LanguageToggle } from '@/components/LanguageToggle';
-import { ThemeToggle } from '@/components/ThemeToggle';
 import { Button } from '@/components/ui/button';
-import { SiteFooter } from '@/components/SiteFooter';
-import { useSiteSettings } from '@/contexts/SiteSettingsContext';
-import { StructurePicker, UnlockDialog } from '@/components/StructurePicker';
+import { UnlockDialog } from '@/components/StructurePicker';
+import { SiteLayout } from '@/components/site/SiteLayout';
+import { Cleary } from '@/components/Cleary';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
@@ -32,9 +30,8 @@ const EMPTY_ITEM: PayslipItem = {
 
 function App() {
   const { t } = useLanguage();
-  const { isAdmin, isFullAdmin, canManage, username, role, structureIds, logout, loading: authLoading } = useAuth();
+  const { isAdmin, isFullAdmin, canManage, structureIds, loading: authLoading } = useAuth();
   const { selectedId, selected, structures, accessVersion } = useStructure();
-  const { settings } = useSiteSettings();
   const navigate = useNavigate();
   const {
     data: initialPayslipItems, loading: dataLoading, error: dataError, locked,
@@ -162,10 +159,6 @@ function App() {
     }
   };
 
-  const handleLogout = async () => {
-    await logout();
-  };
-
   const handleBack = () => {
     window.location.hash = '';
   };
@@ -173,235 +166,114 @@ function App() {
   const resultsCount = filteredItems.length;
   const resultsText = resultsCount > 1 ? t('results.count_plural') : t('results.count');
 
+  const dataBanner = hasError && (
+    <div role="status" className="mx-4 sm:mx-6 mt-4 flex items-center gap-2 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-4 py-3 text-sm text-amber-800 dark:text-amber-300">
+      <AlertCircle className="h-4 w-4 shrink-0" />{errorMessage()}
+    </div>
+  );
+
+  const editDialog = (
+    <EditDialog
+      item={editingItem}
+      open={dialogOpen}
+      onOpenChange={setDialogOpen}
+      onSave={handleSave}
+      onVideoDeleted={(id) =>
+        setPayslipItems(items => items.map(i => (i.id === id ? { ...i, videoUrl: '' } : i)))
+      }
+    />
+  );
+
   if (dataLoading && payslipItems.length === 0) {
     return (
-      <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 flex items-center justify-center">
-        <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4"></div>
-          <p className="text-muted-foreground">Chargement des données...</p>
+      <SiteLayout>
+        <div className="py-24 flex flex-col items-center gap-4 text-muted-foreground">
+          <Cleary className="h-20 w-16 cd-loop-pulse" mood="think" />
+          <p>Chargement des explications…</p>
         </div>
-      </div>
+      </SiteLayout>
     );
   }
-
-  // ============ Header commun ============
-
-  const headerContent = (
-    <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm border-b dark:border-slate-800 sticky top-0 z-10 shadow-sm">
-      <div className="px-4 py-6 w-full">
-        <div className="flex items-center justify-between max-w-7xl mx-auto">
-          <div className="flex items-center gap-3">
-            <div className="bg-white rounded-lg p-2 shadow-sm">
-              <img
-                src="https://i.postimg.cc/YCNJPVd6/Clear-Doc.png"
-                alt="ClearDoc Logo"
-                className="h-6 w-6 object-contain"
-              />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-                {t('header.title')}
-              </h1>
-              <p className="text-sm text-muted-foreground">{settings.siteSubtitle || t('header.subtitle')}</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            {settings.showThemeToggle && <ThemeToggle />}
-            {settings.showLanguageToggle && <LanguageToggle />}
-            {isAdmin ? (
-              <>
-                <span
-                  className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground px-2 py-1 bg-muted rounded-md"
-                  title={role === 'structure_admin' ? 'Administrateur de structure' : 'Administrateur'}
-                >
-                  <Shield className="h-3 w-3" />
-                  {username}
-                </span>
-                <Button
-                  variant="default"
-                  size="sm"
-                  onClick={() => navigate('/admin')}
-                  className="gap-1.5"
-                >
-                  <LayoutDashboard className="h-4 w-4" />
-                  <span className="hidden sm:inline">Administration</span>
-                </Button>
-                <Button variant="outline" size="sm" onClick={handleLogout} title="Déconnexion">
-                  <LogOut className="h-4 w-4 mr-1" />
-                  <span className="hidden sm:inline">Déconnexion</span>
-                </Button>
-              </>
-            ) : (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => navigate('/admin/login')}
-                title="Accès administrateur"
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Shield className="h-4 w-4" />
-              </Button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="border-t dark:border-slate-800">
-        <div className="px-4 py-1.5 max-w-7xl mx-auto flex items-center gap-1">
-          {settings.showPayslipPage && <button
-            onClick={() => navigate('/fiche-de-paie')}
-            className="flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <Image className="h-4 w-4" />
-            {t('nav.payslip')}
-          </button>}
-          {settings.showInfoPage && <button
-            onClick={() => navigate('/documents')}
-            className="flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-          >
-            <Building2 className="h-4 w-4" />
-            {t('nav.documents')}
-          </button>}
-        </div>
-      </div>
-
-      {hasError && (
-        <div className="bg-red-50 dark:bg-red-900/20 border-t border-red-200 dark:border-red-800">
-          <div className="px-4 py-3 max-w-7xl mx-auto">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-5 w-5 text-red-600 dark:text-red-400 shrink-0" />
-              <p className="text-sm font-medium text-red-800 dark:text-red-300">{errorMessage()}</p>
-            </div>
-          </div>
-        </div>
-      )}
-    </header>
-  );
 
   // ============ Vue détaillée ============
 
   if (selectedItem) {
     return (
-      <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-        <div className="flex flex-col min-h-screen w-full max-w-[1400px] mx-auto">
-          {headerContent}
-          <main className="flex-1 w-full">
-            <PayslipDetail item={selectedItem} onBack={handleBack} isAdmin={canEdit(selectedItem)} onEdit={handleEdit} />
-          </main>
-          <SiteFooter />
-        </div>
-
-        <EditDialog
-          item={editingItem}
-          open={dialogOpen}
-          onOpenChange={setDialogOpen}
-          onSave={handleSave}
-          onVideoDeleted={(id) =>
-            setPayslipItems(items => items.map(i => (i.id === id ? { ...i, videoUrl: '' } : i)))
-          }
-        />
-      </div>
+      <SiteLayout>
+        {dataBanner}
+        <PayslipDetail item={selectedItem} onBack={handleBack} isAdmin={canEdit(selectedItem)} onEdit={handleEdit} />
+        {editDialog}
+      </SiteLayout>
     );
   }
 
   // ============ Vue liste ============
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
-      <div className="flex flex-col min-h-screen w-full max-w-[1400px] mx-auto">
-        {headerContent}
-
-        <main className="flex-1 w-full">
-          <div className="px-4 py-12 max-w-7xl mx-auto">
-            <div className="mb-12 space-y-8">
-              <div className="text-center space-y-4">
-                <h2 className="text-4xl font-bold text-gray-900 dark:text-gray-100">
-                  {t('search.title')}
-                </h2>
-                <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-                  {t('search.description')}
-                </p>
-              </div>
-              <div className="flex justify-center">
-                <StructurePicker />
-              </div>
-              {locked && selected && (
-                <div className="max-w-2xl mx-auto flex flex-col sm:flex-row items-start sm:items-center gap-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-4 text-sm text-amber-800 dark:text-amber-300">
-                  <Lock className="h-5 w-5 shrink-0" />
-                  <p className="flex-1">
-                    {selected.name} a aussi ses propres explications, réservées à ses salariés.
-                  </p>
-                  <Button variant="outline" size="sm" onClick={() => setUnlocking(selected.id)}>Entrer le code</Button>
-                </div>
-              )}
-              <SearchBar value={searchQuery} onChange={setSearchQuery} />
-              <CategoryFilter selectedCategory={selectedCategory} onSelectCategory={setSelectedCategory} isAdmin={isFullAdmin} />
-            </div>
-
-            <div className="space-y-6">
-              {actionError && (
-                <div role="alert" className="flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-300">
-                  <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
-                  <span className="flex-1">{actionError}</span>
-                  <button onClick={() => setActionError(null)} className="font-medium underline">OK</button>
-                </div>
-              )}
-              <div className="flex flex-wrap gap-3 items-center justify-between">
-                <h3 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">
-                  {resultsCount} {resultsText}
-                </h3>
-                {isAdmin && (
-                  <Button onClick={handleAdd} className="gap-2">
-                    <Plus className="h-4 w-4" />
-                    Ajouter une entrée
-                  </Button>
-                )}
-              </div>
-
-              {filteredItems.length === 0 ? (
-                <div className="text-center py-16">
-                  <div className="bg-white dark:bg-slate-900 rounded-lg p-8 max-w-md mx-auto shadow-sm">
-                    <img
-                      src="https://i.postimg.cc/YCNJPVd6/Clear-Doc.png"
-                      alt="ClearDoc Logo"
-                      className="h-16 w-16 mx-auto mb-4 opacity-50 object-contain"
-                    />
-                    <h3 className="text-xl font-semibold mb-2 dark:text-gray-100">{t('results.none.title')}</h3>
-                    <p className="text-muted-foreground">{t('results.none.description')}</p>
-                  </div>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                  {filteredItems.map(item => (
-                    <PayslipCard
-                      key={item.id}
-                      item={item}
-                      onEdit={handleEdit}
-                      onDelete={handleDelete}
-                      isAdmin={canEdit(item)}
-                      structureName={structureName(item.structureId)}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+    <SiteLayout>
+      {dataBanner}
+      <div className="px-4 sm:px-6 py-8 sm:py-12">
+        <div className="mb-10 space-y-6">
+          <div className="space-y-3">
+            <h1 className="font-display text-3xl xs:text-4xl sm:text-5xl font-semibold">{t('search.title')}</h1>
+            <p className="text-lg text-muted-foreground max-w-2xl">{t('search.description')}</p>
           </div>
-        </main>
+          {locked && selected && (
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 rounded-2xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-4 text-sm text-amber-800 dark:text-amber-300">
+              <Lock className="h-5 w-5 shrink-0" />
+              <p className="flex-1">{selected.name} a aussi ses propres explications, réservées à ses salariés.</p>
+              <Button variant="outline" size="sm" onClick={() => setUnlocking(selected.id)}>Entrer le code</Button>
+            </div>
+          )}
+          <SearchBar value={searchQuery} onChange={setSearchQuery} />
+          <CategoryFilter selectedCategory={selectedCategory} onSelectCategory={setSelectedCategory} isAdmin={isFullAdmin} />
+        </div>
 
-        <SiteFooter />
+        <div className="space-y-6">
+          {actionError && (
+            <div role="alert" className="flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-2xl text-sm text-red-700 dark:text-red-300">
+              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+              <span className="flex-1">{actionError}</span>
+              <button onClick={() => setActionError(null)} className="font-medium underline">OK</button>
+            </div>
+          )}
+          <div className="flex flex-wrap gap-3 items-center justify-between">
+            <h2 className="text-2xl font-semibold">{resultsCount} {resultsText}</h2>
+            {isAdmin && (
+              <Button onClick={handleAdd} className="gap-2 rounded-2xl min-h-11">
+                <Plus className="h-4 w-4" />
+                Ajouter une explication
+              </Button>
+            )}
+          </div>
 
-        <EditDialog
-          item={editingItem}
-          open={dialogOpen}
-          onOpenChange={setDialogOpen}
-          onSave={handleSave}
-          onVideoDeleted={(id) =>
-            setPayslipItems(items => items.map(i => (i.id === id ? { ...i, videoUrl: '' } : i)))
-          }
-        />
-        <UnlockDialog structureId={unlocking} onClose={() => setUnlocking(null)} />
+          {filteredItems.length === 0 ? (
+            <div className="text-center py-12">
+              <div className="bg-card rounded-3xl p-8 max-w-md mx-auto border border-border">
+                <Cleary className="h-24 w-20 mx-auto mb-4" mood="confused" />
+                <h3 className="text-xl font-semibold mb-2">{t('results.none.title')}</h3>
+                <p className="text-muted-foreground">{t('results.none.description')}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
+              {filteredItems.map(item => (
+                <PayslipCard
+                  key={item.id}
+                  item={item}
+                  onEdit={handleEdit}
+                  onDelete={handleDelete}
+                  isAdmin={canEdit(item)}
+                  structureName={structureName(item.structureId)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+      {editDialog}
+      <UnlockDialog structureId={unlocking} onClose={() => setUnlocking(null)} />
+    </SiteLayout>
   );
 }
 

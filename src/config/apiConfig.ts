@@ -776,3 +776,67 @@ export async function getMySessions(): Promise<{ sessions: MySession[] }> {
 export async function closeOtherSessions(): Promise<{ ok: boolean; closed: number }> {
   return fetchForMutation(`${API_CONFIG.baseUrl}/api/auth/sessions/close-others`, { method: 'POST' });
 }
+
+// ============================================
+// INFORMATIONS DES STRUCTURES (blocs)
+// ============================================
+
+export type InfoBlockType = 'text' | 'links' | 'image' | 'callout' | 'contact' | 'button' | 'divider';
+export type InfoFont = 'nunito' | 'fredoka' | 'merriweather' | 'playfair' | 'caveat' | 'lexend';
+export type InfoAnimation = 'none' | 'fade-up' | 'fade-in' | 'zoom-in' | 'slide-left' | 'slide-right' | 'bounce-in' | 'float' | 'pulse';
+
+export interface InfoBlockStyle {
+  background: 'none' | 'card' | 'cream' | 'peach' | 'sage' | 'sky' | 'sand' | 'ink' | 'custom' | 'gradient';
+  color?: string;
+  color2?: string;
+  angle?: number;
+  textColor: string | null;
+  font: InfoFont;
+  titleFont: InfoFont;
+  size: 'sm' | 'md' | 'lg' | 'xl';
+  align: 'left' | 'center' | 'right';
+  width: 'full' | 'half' | 'third' | 'two-thirds';
+  radius: 'none' | 'md' | 'xl' | 'full';
+  shadow: 'none' | 'soft' | 'strong';
+  animation: InfoAnimation;
+  delay: number;
+  emoji: string;
+}
+
+export interface InfoBlock {
+  id: string;
+  structureId: string | null;
+  type: InfoBlockType;
+  title: string;
+  // Contenu propre à chaque type (voir server/infoBlocks.js).
+  content: Record<string, unknown>;
+  style: InfoBlockStyle;
+  visible: boolean;
+  sortOrder: number;
+  editable?: boolean;
+}
+
+export async function getInfoBlocks(structureId?: string | null): Promise<{ common: InfoBlock[]; own: InfoBlock[]; locked?: boolean }> {
+  const q = structureId ? `?structure=${encodeURIComponent(structureId)}` : '';
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/info-blocks${q}`, { method: 'GET' });
+}
+
+export async function getAdminInfoBlocks(): Promise<{ blocks: InfoBlock[] }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/info-blocks`, { method: 'GET' });
+}
+
+export async function createInfoBlock(block: Partial<InfoBlock>): Promise<InfoBlock> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/info-blocks`, { method: 'POST', body: JSON.stringify(block) });
+}
+
+export async function updateInfoBlock(id: string, fields: Partial<InfoBlock>): Promise<InfoBlock> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/info-blocks/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+}
+
+export async function deleteInfoBlock(id: string): Promise<{ ok: boolean }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/info-blocks/${id}`, { method: 'DELETE' });
+}
+
+export async function reorderInfoBlocks(structureId: string | null, ids: string[]): Promise<{ ok: boolean }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/info-blocks/reorder`, { method: 'POST', body: JSON.stringify({ structureId, ids }) });
+}

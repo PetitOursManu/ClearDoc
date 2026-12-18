@@ -26,7 +26,7 @@ interface KosmyBoardConfig {
   hasPassword: boolean;
 }
 
-const SECTION = 'bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5';
+const SECTION = 'bg-card rounded-xl shadow-sm border border-border p-5';
 
 function CopyField({ id, label, value }: { id: string; label: string; value: string }) {
   const { t } = useLanguage();
@@ -158,7 +158,7 @@ export function KosmyBoardSettings() {
             <KosmyBoardMark className="h-6 w-6 text-blue-600 dark:text-blue-400" />
           </div>
           <div>
-            <h1 className="text-3xl font-bold text-gray-900 dark:text-gray-100 flex flex-wrap items-center gap-3">
+            <h1 className="text-3xl font-bold text-foreground flex flex-wrap items-center gap-3">
               {t('kosmy.settings.title')}
               <Badge variant={config.enabled ? 'default' : 'secondary'}>
                 {config.enabled ? t('kosmy.settings.status.on') : t('kosmy.settings.status.off')}
@@ -184,7 +184,7 @@ export function KosmyBoardSettings() {
         <div className="space-y-6">
           {/* 1 — Adresses à donner au Board */}
           <section className={SECTION}>
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">{t('kosmy.settings.board')}</h2>
+            <h2 className="text-lg font-semibold text-foreground mb-4">{t('kosmy.settings.board')}</h2>
             <div className="space-y-4">
               <CopyField id="kosmy-redirect-uri" label={t('kosmy.settings.redirectUri')} value={config.redirectUri} />
               <CopyField id="kosmy-initiate-uri" label={t('kosmy.settings.initiateUri')} value={config.initiateLoginUri} />
@@ -193,7 +193,7 @@ export function KosmyBoardSettings() {
 
           {/* 2 — Réglages donnés par le Board */}
           <section className={SECTION}>
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4">{t('kosmy.settings.app')}</h2>
+            <h2 className="text-lg font-semibold text-foreground mb-4">{t('kosmy.settings.app')}</h2>
             <form onSubmit={save} className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="kosmy-issuer" className="text-sm flex items-center gap-2">
@@ -261,7 +261,7 @@ export function KosmyBoardSettings() {
 
           {/* 3 — Liaison du compte admin */}
           <section className={SECTION}>
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">{t('kosmy.link.title')}</h2>
+            <h2 className="text-lg font-semibold text-foreground mb-1">{t('kosmy.link.title')}</h2>
             <p className="text-sm text-muted-foreground mb-4">{t('kosmy.link.intro')}</p>
             <p className="text-sm mb-4 flex items-center gap-2">
               {config.linkedToCurrentIssuer ? (

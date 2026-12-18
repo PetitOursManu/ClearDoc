@@ -30,7 +30,7 @@ Livré : rôle `structure_admin` (ClearDoc et Kosmy Board), droits vérifiés c�
 - Plusieurs fiches de paie par structure (« Cadre », « Non-cadre », « Apprenti »…) ; une structure sans fiche utilise les fiches par défaut.
 - Contrôle d'accès vérifié côté serveur sur chaque écriture, avec tests.
 
-## Phase 3 — Panneau d'administration unifié · livrée
+## Phase 3 — Panneau d'administration unifié · PR #15
 
 Livré : `/admin` avec menu latéral (tiroir sur mobile), tableau de bord, page Explications, Apparence et options (boutons masquables, année et texte du pied de page, lien GitHub dans le pied de page, langue par défaut), journal de connexion, sessions ouvertes dans « Mon compte ».
 
@@ -38,7 +38,9 @@ Livré : `/admin` avec menu latéral (tiroir sur mobile), tableau de bord, page 
 
 Options du site : masquer les boutons de langue, de thème, etc. ; année du copyright du pied de page.
 
-## Phase 4 — Refonte du site public (maquettes Mocky)
+## Phase 4 — Refonte du site public (maquettes Mocky) · livrée
+
+Livré : maquette d'accueil dans Mocky (projet « ClearDoc — refonte 2027 »), palette et polices appliquées à tout le site, nouvelle page d'accueil, en-tête commun avec « Ma structure » sur toutes les pages, page « Informations et documents » avec blocs mis en page (polices, couleurs, dégradés, animations) et leur éditeur, responsive vérifié de 280 px à l'ordinateur.
 
 - Nouvelle page d'accueil : choix de la structure dès l'arrivée. L'actuelle liste des explications devient la deuxième page.
 - Sélecteur de structure dans l'en-tête, sur tout le site (mémorisé dans le navigateur).

@@ -24,7 +24,7 @@ import {
 interface PdfFile { id: string; name: string; filename: string; structure_id: string | null; editable?: boolean; }
 
 const COMMON = '__common__';
-const SECTION = 'bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800 p-5';
+const SECTION = 'bg-card rounded-xl shadow-sm border border-border p-5';
 
 /** Code d'accès facile à dicter : deux mots et un nombre. */
 function generateCode() {
@@ -321,7 +321,7 @@ export function AdminPdfManager() {
 
       <main className="px-4 py-8 max-w-7xl mx-auto">
         <div className="mb-8">
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-gray-100 mb-1">Structures et documents</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-foreground mb-1">Structures et documents</h1>
           <p className="text-muted-foreground">
             {isFullAdmin
               ? 'Créez les structures, réglez leur accès, envoyez des PDF et choisissez qui les voit.'
@@ -345,14 +345,14 @@ export function AdminPdfManager() {
           {/* Structures */}
           <div className="lg:col-span-1">
             <div className={SECTION}>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
+              <h2 className="text-lg font-semibold text-foreground mb-4 flex items-center gap-2">
                 <Building2 className="h-5 w-5 text-muted-foreground" />
                 {isFullAdmin ? 'Structures' : 'Mes structures'}
               </h2>
               <div className="space-y-2 mb-4">
                 {companies.length === 0 && <p className="text-sm text-muted-foreground text-center py-4">Aucune structure</p>}
                 {companies.map(company => (
-                  <div key={company.id} className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-100 dark:border-slate-800">
+                  <div key={company.id} className="flex items-center gap-2 p-2.5 rounded-lg border border-border">
                     <span className="h-3 w-3 rounded-full shrink-0 border" style={{ backgroundColor: company.color ?? 'transparent' }} />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate flex items-center gap-1.5">
@@ -395,7 +395,7 @@ export function AdminPdfManager() {
           {/* Documents */}
           <div className="lg:col-span-2 space-y-6">
             <div className={SECTION}>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
+              <h2 className="text-lg font-semibold text-foreground mb-4 flex items-center gap-2">
                 <Upload className="h-5 w-5 text-muted-foreground" />
                 Envoyer un PDF
               </h2>
@@ -433,7 +433,7 @@ export function AdminPdfManager() {
             </div>
 
             <div className={SECTION}>
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1 flex items-center gap-2">
+              <h2 className="text-lg font-semibold text-foreground mb-1 flex items-center gap-2">
                 <FileText className="h-5 w-5 text-muted-foreground" />
                 Documents PDF
               </h2>
@@ -450,11 +450,11 @@ export function AdminPdfManager() {
                     const owner = companyName(pdf.structure_id);
                     const targets = pdf.structure_id ? manageable.filter(c => c.id === pdf.structure_id) : manageable;
                     return (
-                      <div key={pdf.id} className="rounded-lg border border-slate-100 dark:border-slate-800 overflow-hidden">
+                      <div key={pdf.id} className="rounded-lg border border-border overflow-hidden">
                         <div className="flex items-center gap-3 p-3 hover:bg-muted/30 transition-colors">
                           <FileText className="h-4 w-4 text-blue-500 shrink-0" />
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm font-medium text-gray-900 dark:text-gray-100 truncate">{pdf.name}</p>
+                            <p className="text-sm font-medium text-foreground truncate">{pdf.name}</p>
                             <div className="flex flex-wrap items-center gap-2 mt-0.5">
                               <Badge variant="outline" className="text-[11px] py-0">{owner ? `Seulement ${owner}` : 'Commun'}</Badge>
                               <a href={pdf.filename} target="_blank" rel="noopener noreferrer" className="text-xs text-muted-foreground hover:text-blue-500">Ouvrir ↗</a>
@@ -485,7 +485,7 @@ export function AdminPdfManager() {
                           )}
                         </div>
                         {isExpanded && (
-                          <div className="border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/20 p-3">
+                          <div className="border-t border-border bg-slate-50/50 dark:bg-slate-800/20 p-3">
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                               {targets.map(company => (
                                 <label key={company.id} className="flex items-center gap-2 p-2 rounded-md hover:bg-muted cursor-pointer">

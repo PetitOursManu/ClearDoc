@@ -19,7 +19,7 @@ import {
   resetAccountPassword, updateAccount,
 } from '@/config/apiConfig';
 
-const SECTION = 'bg-white dark:bg-slate-900 rounded-xl shadow-sm border border-slate-100 dark:border-slate-800';
+const SECTION = 'bg-card rounded-xl shadow-sm border border-border';
 const PASSWORD_MIN_LENGTH = 10;
 
 const ROLE_LABEL: Record<AdminRole, string> = {
@@ -200,7 +200,7 @@ export function AccountsAdmin() {
       <main className="px-4 py-8 max-w-5xl mx-auto space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-gray-100">Comptes administrateurs</h1>
+            <h1 className="text-2xl sm:text-3xl font-bold text-foreground">Comptes administrateurs</h1>
             <p className="text-muted-foreground mt-1">
               Un admin de structure gère seulement le contenu de ses structures : ses explications, ses fiches de paie, ses documents et son code d'accès.
             </p>

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, BookOpen, Map, Building2, Users, Palette, Video, KeyRound, History, LogOut, Menu, ExternalLink,
-  Loader2, Shield,
+  Loader2, Shield, Newspaper,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
@@ -28,6 +28,7 @@ export const ADMIN_NAV: { title: string; items: NavItem[] }[] = [
       { to: '/admin/explications', label: 'Explications', icon: BookOpen },
       { to: '/admin/payslip-map', label: 'Fiches de paie', icon: Map },
       { to: '/admin/pdf-manager', label: 'Structures et documents', icon: Building2 },
+      { to: '/admin/informations', label: 'Informations', icon: Newspaper },
     ],
   },
   {
@@ -115,7 +116,7 @@ export function AdminLayout() {
   );
 
   const sidebarFooter = (
-    <div className="space-y-2 pt-4 border-t dark:border-slate-800">
+    <div className="space-y-2 pt-4 border-t">
       {identity}
       <a href="/" className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-foreground/80 hover:bg-muted min-h-11">
         <ExternalLink className="h-4 w-4" />
@@ -138,16 +139,16 @@ export function AdminLayout() {
   );
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 lg:flex">
+    <div className="min-h-screen w-full bg-background lg:flex">
       {/* Menu latéral (grand écran) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-white/90 dark:bg-slate-900/90 border-r dark:border-slate-800 p-4 gap-6 overflow-y-auto">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 lg:sticky lg:top-0 lg:h-screen bg-card/90 border-r p-4 gap-6 overflow-y-auto">
         <div className="flex items-center justify-between">{brand}<ThemeToggle /></div>
         <div className="flex-1"><NavList /></div>
         {sidebarFooter}
       </aside>
 
       {/* Barre du haut (mobile, tablette) */}
-      <header className="lg:hidden sticky top-0 z-20 bg-white/90 dark:bg-slate-900/90 backdrop-blur border-b dark:border-slate-800">
+      <header className="lg:hidden sticky top-0 z-20 bg-card/90 backdrop-blur border-b">
         <div className="px-3 py-2 flex items-center justify-between gap-2">
           <Button variant="ghost" size="icon" className="h-11 w-11" onClick={() => setMenuOpen(true)} aria-label="Ouvrir le menu">
             <Menu className="h-5 w-5" />
@@ -177,7 +178,7 @@ export function AdminPageHeader({ title, description, actions }: { title: string
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
       <div className="min-w-0">
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-900 dark:text-gray-100">{title}</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold text-foreground">{title}</h1>
         {description && <p className="text-muted-foreground mt-1 max-w-3xl">{description}</p>}
       </div>
       {actions && <div className="flex flex-wrap gap-2">{actions}</div>}

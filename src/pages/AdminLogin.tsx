@@ -56,9 +56,9 @@ export function AdminLogin() {
   const shownError = error || (kosmyError ? kosmyErrorMessage(t, kosmyError) : null);
 
   return (
-    <div className="min-h-screen w-full bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950 flex flex-col">
+    <div className="min-h-screen w-full bg-background flex flex-col">
       {/* Header */}
-      <header className="bg-white/80 dark:bg-slate-900/80 backdrop-blur-sm border-b dark:border-slate-800">
+      <header className="bg-card/80 backdrop-blur-sm border-b">
         <div className="px-4 py-4 max-w-7xl mx-auto flex items-center justify-between">
           <button
             onClick={() => navigate('/')}
@@ -71,7 +71,7 @@ export function AdminLogin() {
                 className="h-6 w-6 object-contain"
               />
             </div>
-            <span className="text-xl font-bold text-gray-900 dark:text-gray-100">ClearDoc</span>
+            <span className="text-xl font-bold text-foreground">ClearDoc</span>
           </button>
           <div className="flex items-center gap-2">
             <ThemeToggle />
