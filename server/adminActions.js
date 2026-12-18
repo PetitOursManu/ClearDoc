@@ -12,6 +12,7 @@
 import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
+import { sanitizeRichHtml } from './security.js';
 
 export class AdminActionError extends Error {
   /**
@@ -97,7 +98,7 @@ export function createAdminActions(o) {
     db.prepare(`
       INSERT INTO documents (id, title, description, image_path, category, keywords)
       VALUES (?, ?, ?, ?, ?, ?)
-    `).run(docId, title || '', description || '', imagePath, category || 'autres', keywordsStr);
+    `).run(docId, title || '', sanitizeRichHtml(description || ''), imagePath, category || 'autres', keywordsStr);
 
     return parseDocument(getDoc(docId));
   }
@@ -126,7 +127,7 @@ export function createAdminActions(o) {
       WHERE id = ?
     `).run(
       title !== undefined ? title : existing.title,
-      description !== undefined ? description : existing.description,
+      description !== undefined ? sanitizeRichHtml(description) : existing.description,
       imagePath,
       category !== undefined ? category : existing.category,
       keywordsStr,

@@ -384,11 +384,14 @@ export function migrateKosmyBoard(db) {
  * @param {(res: import('express').Response, admin: { username: string }) => void} o.openAdminSession
  * @param {(token: string | undefined) => { username: string } | null} o.readAdminSession
  * @param {(req, res, next) => void} o.requireAuth
+ * @param {(req, res, next) => void} [o.requireFullAdmin]  réglages du Board : comptes qui ont tous les droits
+ *   (par défaut : requireAuth)
  * @param {(req) => void} [o.onLogin]  journal des connexions
  * @param {typeof fetch} [o.fetchImpl]
  */
 export function createKosmyBoardRouter(o) {
   const { db, getSetting, setSetting, delSetting, jwtSecret, openAdminSession, readAdminSession, requireAuth } = o;
+  const requireFullAdmin = o.requireFullAdmin || requireAuth;
   const fetchImpl = o.fetchImpl || fetch;
   const logLogin = o.onLogin || (() => {});
   const router = express.Router();
@@ -485,7 +488,7 @@ export function createKosmyBoardRouter(o) {
     });
   });
 
-  router.put('/api/admin/kosmy-board', requireAuth, (req, res) => {
+  router.put('/api/admin/kosmy-board', requireFullAdmin, (req, res) => {
     const body = req.body || {};
     const issuerIn = String(body.issuer ?? '').trim();
     const clientIdIn = String(body.clientId ?? '').trim();
@@ -512,7 +515,7 @@ export function createKosmyBoardRouter(o) {
   });
 
   /** Désactive la connexion par le Board (efface les trois réglages enregistrés en base). */
-  router.delete('/api/admin/kosmy-board', requireAuth, (_req, res) => {
+  router.delete('/api/admin/kosmy-board', requireFullAdmin, (_req, res) => {
     for (const key of Object.values(SETTING_KEYS)) delSetting(key);
     clearDiscoveryCache();
     res.json({ ok: true });
