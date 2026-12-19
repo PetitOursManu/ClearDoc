@@ -2,7 +2,7 @@
  * Routes de Cleary.
  *
  *   GET  /api/agent/config         ce que l'interface doit savoir (activé, nom, accueil, dictée, sprites)
- *   POST /api/agent/chat           { message, history, structureId } → { answer, mood, sources }
+ *   POST /api/agent/chat           { message, history, structureId, page } → { answer, mood, sources }
  *   POST /api/agent/transcribe     dictée vocale (champ « audio »)
  *   GET / PUT /api/admin/agent     réglages (comptes admin ; clés masquées, en écriture seule)
  *   POST /api/admin/agent/test     essai avec une vraie question
@@ -13,7 +13,8 @@ import { SESSION_COOKIE } from '../accounts.js';
 import { adminScope } from '../structures.js';
 import {
   AGENT_KEY, AGENT_STT_KEY, AgentError, PROVIDERS, STT_PROVIDERS, UNKNOWN, agentReady, callModel, collectCorpus,
-  contextMessage, effectiveChat, effectiveStt, readAgentSettings, retrieve, saveAgentSettings, systemPrompt, tokens, transcribe,
+  contextMessage, describePage, effectiveChat, effectiveStt, isCited, pointsToPage, readAgentSettings, retrieve, saveAgentSettings,
+  systemPrompt, tokens, transcribe,
 } from '../agent.js';
 import { createCounter, visitorId } from '../visitor.js';
 import { readSiteSettings } from './admin.js';
@@ -98,19 +99,28 @@ export function createAgentRouter({ db, getSetting, setSetting, sessions, access
     return out;
   }
 
-  /** Question → réponse, avec les seuls extraits visibles par ce visiteur. */
-  async function answer({ settings, message, history, structureIds, structureName }) {
+  /**
+   * Question → réponse, avec les seuls extraits visibles par ce visiteur.
+   * `page` : la page ouverte devant lui ({ kind, id }), `canView` ses droits sur une structure.
+   */
+  async function answer({ settings, message, history, structureIds, structureName, page = null, canView = () => false }) {
     const lastUser = [...history].reverse().find((m) => m.role === 'user')?.content || '';
     const corpus = collectCorpus(db, { structureIds });
     let snippets = retrieve(corpus, message);
     // Relance sans mot utile (« et ça ? », « pourquoi ? ») : on reprend la question précédente.
     // Une nouvelle question hors sujet, elle, ne récupère jamais le contexte d'avant.
     if (!snippets.length && lastUser && tokens(message).length === 0) snippets = retrieve(corpus, `${lastUser} ${message}`);
+    const open = describePage(db, page, { corpus, canView, site: readSiteSettings(db) });
+    const aboutPage = Boolean(open) && pointsToPage(message);
+    const found = snippets;
+    if (open?.extract && (open.always || aboutPage)) {
+      snippets = [open.extract, ...found.filter((s) => s.url !== open.extract.url || s.kind !== open.extract.kind)];
+    }
     if (!snippets.length) return { answer: UNKNOWN_ANSWER, mood: 'confused', sources: [], called: false };
     const text = await callModel({
       settings,
       apiKey: getSetting(AGENT_KEY) || '',
-      system: systemPrompt(settings.name, structureName),
+      system: systemPrompt(settings.name, structureName, open?.label),
       messages: [...history, { role: 'user', content: contextMessage(snippets, message) }],
       fetchImpl,
     });
@@ -118,8 +128,12 @@ export function createAgentRouter({ db, getSetting, setSetting, sessions, access
       return { answer: UNKNOWN_ANSWER, mood: 'confused', sources: [], called: true };
     }
     const sources = [];
-    for (const s of snippets.slice(0, 3)) {
-      if (!sources.some((x) => x.url === s.url)) sources.push({ title: s.title, url: s.url, kind: s.kind });
+    // Question sur la page ouverte : seulement les explications que la réponse cite.
+    // Un lien vers la page déjà ouverte ne sert à rien.
+    const candidates = aboutPage ? [...open.related, ...found].filter((s) => isCited(s.title, text)) : found;
+    for (const s of candidates) {
+      if (sources.length === 3) break;
+      if (s.url !== open?.extract?.url && !sources.some((x) => x.url === s.url)) sources.push({ title: s.title, url: s.url, kind: s.kind });
     }
     return { answer: text.slice(0, 3000), mood: 'talk', sources, called: true };
   }
@@ -149,13 +163,16 @@ export function createAgentRouter({ db, getSetting, setSetting, sessions, access
         return res.status(429).json({ error: `${settings.name} a beaucoup travaillé aujourd’hui : réessayez demain.` });
       }
       const company = companyRow(req.body?.structureId);
-      const visible = company && access.canView(req, company, optionalScope(req));
+      const scope = optionalScope(req);
+      const visible = company && access.canView(req, company, scope);
       const result = await answer({
         settings,
         message,
         history: cleanHistory(req.body?.history),
         structureIds: visible ? [company.id] : [],
         structureName: visible ? company.name : null,
+        page: req.body?.page,
+        canView: (id) => { const c = companyRow(id); return Boolean(c) && access.canView(req, c, scope); },
       });
       res.json({ answer: result.answer, mood: result.mood, sources: result.sources });
     } catch (err) { fail(res, err, { visitor: true }); }

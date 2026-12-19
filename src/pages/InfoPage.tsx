@@ -8,6 +8,7 @@ import { Cleary } from '@/components/Cleary';
 import { ClearDocLogo } from '@/components/ClearDocLogo';
 import { useStructure } from '@/contexts/StructureContext';
 import { useRefreshAt } from '@/hooks/useRefreshAt';
+import { useDeclarePage } from '@/lib/openPage';
 import { getInfoBlocks, getPdfFiles, InfoBlock } from '@/config/apiConfig';
 
 interface PdfFile { id: string; name: string; filename: string; }
@@ -34,6 +35,7 @@ export function InfoPage() {
   const [loading, setLoading] = useState(true);
   const [unlocking, setUnlocking] = useState<string | null>(null);
   const [nextChange, setNextChange] = useState<string | null>(null);
+  useDeclarePage('informations', 'Informations et documents');
 
   const showBlocks = useCallback((b: Awaited<ReturnType<typeof getInfoBlocks>>) => {
     setOwn(b.own);

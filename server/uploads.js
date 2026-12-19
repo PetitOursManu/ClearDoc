@@ -51,6 +51,16 @@ export function createUploaders(uploadsDir) {
   return { imageUpload, pdfUpload };
 }
 
+/** Type d'une image selon ses premiers octets (jamais selon son nom). */
+export function imageKind(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf.toString('latin1', 1, 4) === 'PNG') return { ext: 'png', mime: 'image/png' };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: 'jpg', mime: 'image/jpeg' };
+  if (buf.toString('latin1', 0, 4) === 'GIF8') return { ext: 'gif', mime: 'image/gif' };
+  if (buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') return { ext: 'webp', mime: 'image/webp' };
+  return null;
+}
+
 /** Le fichier commence-t-il comme un PDF ? (« %PDF- » dans le premier kilo-octet, comme les lecteurs PDF) */
 export function looksLikePdf(filePath) {
   const fd = fs.openSync(filePath, 'r');

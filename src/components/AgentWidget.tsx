@@ -1,13 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Loader2, Mic, Send, Square, X } from 'lucide-react';
+import { Eye, Loader2, Mic, Send, Square, X } from 'lucide-react';
 import { Cleary } from '@/components/Cleary';
 import { Markdown } from '@/components/Markdown';
 import { useStructure } from '@/contexts/StructureContext';
 import { useSiteSettings } from '@/contexts/SiteSettingsContext';
+import { getOpenPage, useOpenPage, OpenPage } from '@/lib/openPage';
 import { askAgent, getAgentConfig, transcribeAudio, AgentConfig, AgentMood } from '@/config/apiConfig';
 
 const MAX_QUESTION = 500;
+
+/** Exemple de question, selon la page ouverte. */
+const EXAMPLES: Partial<Record<OpenPage['kind'], string>> = {
+  explication: 'Ex. : explique-moi cette page plus simplement',
+  fiche: 'Ex. : c’est quoi la première ligne de cette fiche ?',
+};
 
 interface Message {
   role: 'user' | 'assistant';
@@ -33,6 +40,7 @@ export function useAgentEnabled() {
 export function AgentWidget() {
   const { settings } = useSiteSettings();
   const { selectedId } = useStructure();
+  const page = useOpenPage();
   const [config, setConfig] = useState<AgentConfig | null>(null);
   const [open, setOpen] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -86,7 +94,9 @@ export function AgentWidget() {
     setBusy(true);
     setMood('think');
     try {
-      const r = await askAgent({ message, history, structureId: selectedId });
+      // Lue au moment d'envoyer : pendant une dictée, le visiteur a pu changer de page.
+      const now = getOpenPage();
+      const r = await askAgent({ message, history, structureId: selectedId, page: now && { kind: now.kind, id: now.id } });
       setMessages(m => [...m, { role: 'assistant', content: r.answer, sources: r.sources }]);
       setMood(r.mood);
       if (r.mood === 'talk') setTimeout(() => setMood('smile'), 2500);
@@ -190,6 +200,12 @@ export function AgentWidget() {
             onSubmit={e => { e.preventDefault(); send(input); }}
             className="border-t-2 border-sand dark:border-border p-3 sm:p-4 space-y-2"
           >
+            {page && (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground" title={`${config.name} sait que cette page est ouverte`}>
+                <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">Page ouverte : <strong className="font-semibold text-foreground">{page.title}</strong></span>
+              </p>
+            )}
             <label htmlFor="cleary-input" className="sr-only">Votre question</label>
             <textarea
               id="cleary-input"
@@ -199,7 +215,7 @@ export function AgentWidget() {
               maxLength={MAX_QUESTION}
               onChange={e => setInput(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }}
-              placeholder="Ex. : c’est quoi le net à payer ?"
+              placeholder={(page && EXAMPLES[page.kind]) || 'Ex. : c’est quoi le net à payer ?'}
               className="block w-full resize-none sm:min-h-[6.6rem] max-h-48 rounded-2xl border-2 border-sand dark:border-border bg-background px-4 py-3 text-base leading-relaxed focus:outline-none focus:border-coral"
             />
             <div className="flex items-center justify-end gap-2">

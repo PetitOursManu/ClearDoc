@@ -544,6 +544,62 @@ export async function uploadPayslipModelImage(id: string, file: File): Promise<P
   return data;
 }
 
+/**
+ * Télécharge une fiche : la page HTML (image, blocs et liens vers les explications),
+ * ou l'image seule. Le nom du fichier vient du serveur.
+ */
+export async function downloadPayslipModel(id: string, only?: 'image'): Promise<void> {
+  const res = await fetch(`${API_CONFIG.baseUrl}/api/payslip-models/${encodeURIComponent(id)}/export${only ? '?only=image' : ''}`, { credentials: 'include' });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.error || `Téléchargement impossible (${res.status})`);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') || '')?.[1] || (only ? 'fiche-de-paie' : 'fiche-de-paie.html');
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+export interface PayslipImportBlock {
+  title: string;
+  /** Explication retrouvée pour ce bloc, ou null. */
+  documentId: string | null;
+  documentTitle: string | null;
+  /** Faux : à vérifier (titre différent, ou plusieurs explications du même titre). */
+  sure: boolean;
+}
+
+async function postPayslipFile<T>(form: FormData): Promise<T> {
+  const res = await fetch(`${API_CONFIG.baseUrl}/api/payslip-models/import`, { method: 'POST', body: form, credentials: 'include' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Import impossible (${res.status})`);
+  return data;
+}
+
+/** Lit une fiche à importer, sans rien créer : son nom et l'explication retrouvée pour chaque bloc. */
+export async function previewPayslipImport(file: File, structureId: string | null): Promise<{ name: string; blocks: PayslipImportBlock[] }> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('dryRun', '1');
+  if (structureId) form.append('structureId', structureId);
+  return postPayslipFile<{ name: string; blocks: PayslipImportBlock[] }>(form);
+}
+
+/** Crée la fiche. `links[i]` : explication du bloc i ('' : bloc écarté). */
+export async function importPayslipModel(file: File, o: { name: string; structureId: string | null; links: string[] }): Promise<{ model: PayslipModel; zones: number; skipped: number }> {
+  const form = new FormData();
+  form.append('file', file);
+  form.append('name', o.name);
+  if (o.structureId) form.append('structureId', o.structureId);
+  form.append('links', JSON.stringify(o.links));
+  return postPayslipFile<{ model: PayslipModel; zones: number; skipped: number }>(form);
+}
+
 export async function getModelZones(modelId: string): Promise<{ zones: PayslipZone[] }> {
   return fetchForMutation(`${API_CONFIG.payslipZonesUrl}?model=${encodeURIComponent(modelId)}`, { method: 'GET' });
 }
@@ -1011,7 +1067,7 @@ export async function getAgentConfig(): Promise<AgentConfig> {
   return fetchForMutation(`${API_CONFIG.baseUrl}/api/agent/config`, { method: 'GET' });
 }
 
-export async function askAgent(body: { message: string; history: { role: 'user' | 'assistant'; content: string }[]; structureId: string | null }): Promise<AgentReply> {
+export async function askAgent(body: { message: string; history: { role: 'user' | 'assistant'; content: string }[]; structureId: string | null; page: { kind: string; id?: string } | null }): Promise<AgentReply> {
   return fetchForMutation(`${API_CONFIG.baseUrl}/api/agent/chat`, { method: 'POST', body: JSON.stringify(body) }, Math.max(AI_TIMEOUT, API_CONFIG.timeout));
 }
 

@@ -7,6 +7,7 @@ import { useStructure } from '@/contexts/StructureContext';
 import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 import { useInView } from '@/hooks/useInView';
 import { openCleary, useAgentEnabled } from '@/components/AgentWidget';
+import { useDeclarePage } from '@/lib/openPage';
 
 /** Bloc qui apparaît en douceur en arrivant à l'écran (rien si l'animation est réduite). */
 function Reveal({ children, delay = 0, className = '' }: { children: React.ReactNode; delay?: number; className?: string }) {
@@ -69,6 +70,7 @@ export function Home() {
   const { selected, structures } = useStructure();
   const { settings } = useSiteSettings();
   const agent = useAgentEnabled();
+  useDeclarePage('accueil', 'Accueil');
 
   // Anciens liens directs (/#id) : l'explication est maintenant sur /explications.
   useEffect(() => {

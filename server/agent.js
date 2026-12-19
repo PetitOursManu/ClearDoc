@@ -7,8 +7,11 @@
  *   et celui de sa structure si elle est publique ou ouverte avec son code).
  * - Les modèles qui cherchent sur le web (« :online », Perplexity / Sonar,
  *   « search »…) sont refusés, à l'enregistrement comme à l'appel.
- * - Sans extrait pertinent, le modèle n'est même pas appelé : Cleary dit qu'il ne
- *   sait pas. Le modèle doit répondre « INCONNU » quand les extraits ne suffisent pas.
+ * - Cleary sait quelle page est ouverte ; le navigateur n'envoie que son type et son
+ *   identifiant, le contenu est relu ici, avec les droits de ce visiteur.
+ * - Sans extrait pertinent (ni page ouverte dont parler), le modèle n'est même pas
+ *   appelé : Cleary dit qu'il ne sait pas. Le modèle doit répondre « INCONNU » quand
+ *   les extraits ne suffisent pas.
  * - Les clés d'API restent sur le serveur ; les conversations ne sont pas gardées.
  */
 import { stripHtml } from '../services/videoGenerator.js';
@@ -165,22 +168,27 @@ export function tokens(text) {
     .split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !STOP.has(w));
 }
 
+const categoryTitles = (db) => new Map(db.prepare('SELECT id, title FROM categories').all().map((c) => [c.id, c.title]));
+
+/** Une explication, en extrait pour Cleary. */
+function explanationExtract(d, catTitle) {
+  let kw = [];
+  try { kw = JSON.parse(d.keywords || '[]'); } catch { kw = []; }
+  return {
+    kind: 'explication', id: d.id, title: d.title, url: `/explications#${d.id}`,
+    text: `${d.title}. Catégorie : ${catTitle.get(d.category) || d.category}. Mots-clés : ${kw.join(', ')}. ${stripHtml(d.description)}`,
+  };
+}
+
 /** Les extraits que ce visiteur peut voir. */
 export function collectCorpus(db, { structureIds = [], now = Date.now() } = {}) {
   const ids = [...new Set(structureIds)];
   const inIds = ids.map(() => '?').join(', ');
   const docs = [];
-  const catTitle = new Map(db.prepare('SELECT id, title FROM categories').all().map((c) => [c.id, c.title]));
+  const catTitle = categoryTitles(db);
   const docRows = db.prepare(`SELECT id, title, description, category, keywords, structure_id FROM documents
     WHERE structure_id IS NULL ${ids.length ? `OR structure_id IN (${inIds})` : ''}`).all(...ids);
-  for (const d of docRows) {
-    let kw = [];
-    try { kw = JSON.parse(d.keywords || '[]'); } catch { kw = []; }
-    docs.push({
-      kind: 'explication', id: d.id, title: d.title, url: `/explications#${d.id}`,
-      text: `${d.title}. Catégorie : ${catTitle.get(d.category) || d.category}. Mots-clés : ${kw.join(', ')}. ${stripHtml(d.description)}`,
-    });
-  }
+  for (const d of docRows) docs.push(explanationExtract(d, catTitle));
   const hasBlocks = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'info_blocks'").get();
   if (hasBlocks) {
     const blocks = db.prepare(`SELECT * FROM info_blocks WHERE visible = 1
@@ -231,13 +239,113 @@ export function retrieve(corpus, question, limit = 6) {
   return scored.map((x) => x.d);
 }
 
+/* ============================================================
+ * Page ouverte devant le visiteur
+ * ============================================================ */
+
+const PAGE_TEXT = 3000;
+const oneLine = (v, max) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
+const cut = (v, max) => { const s = oneLine(v, max + 1); return s.length > max ? `${s.slice(0, max)}…` : s; };
+const plain = (v) => oneLine(String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), 100000).replace(/[’]/g, "'");
+
+/** « ça », « ici », « cette page », « la première ligne »… : la question parle de ce qui est à l'écran. */
+export function pointsToPage(question) {
+  const q = plain(question).replace(/\best[- ]ce (que|qu'|qui)/g, ' ');
+  return /\b(ca|cela|ceci|ici|cet|cette|ces|page|ecran|liste|blocs?|zones?|cases?|lignes?|premiere?|derniere?|haut|bas|gauche|droite)\b/.test(q)
+    || /\bce\b(?! (que|qui|qu'))/.test(q);
+}
+
+/** Le titre de cet extrait est-il cité dans la réponse ? */
+export const isCited = (title, answer) => plain(title).length > 2 && plain(answer).includes(plain(title));
+
+/**
+ * Ce que montre la page ouverte, relu dans la base avec les droits du visiteur.
+ *
+ * @param {object} page  { kind, id } envoyé par le navigateur : jamais cru sur parole
+ * @param {object} o
+ * @param {Array} o.corpus  extraits visibles (collectCorpus)
+ * @param {(structureId: string) => boolean} o.canView
+ * @param {{ showPayslipPage?: boolean, showInfoPage?: boolean }} [o.site]
+ * @returns {{ label: string, extract: object | null, always: boolean, related: Array } | null}
+ *   `always` : page précise (une explication, une fiche), donnée à chaque question ;
+ *   les autres seulement si la question parle de la page. `related` : ses explications.
+ */
+export function describePage(db, page, { corpus, canView, site = {} }) {
+  const kind = page && typeof page === 'object' ? page.kind : null;
+  const id = typeof page?.id === 'string' ? page.id.slice(0, 100) : '';
+  const extract = (title, url, text) => ({ kind: 'page ouverte', id: 'page', title, url, text: cut(text, PAGE_TEXT), max: PAGE_TEXT + 1 });
+  const explanations = corpus.filter((d) => d.kind === 'explication');
+
+  if (kind === 'explication' && id) {
+    const row = db.prepare('SELECT id, title, description, category, keywords, structure_id FROM documents WHERE id = ?').get(id);
+    if (row && (!row.structure_id || canView(row.structure_id))) {
+      const d = explanationExtract(row, categoryTitles(db));
+      return { label: `l’explication « ${oneLine(d.title, 120)} »`, extract: { ...d, tag: 'explication, page ouverte', text: cut(d.text, PAGE_TEXT), max: PAGE_TEXT + 1 }, always: true, related: [] };
+    }
+  }
+  if (kind === 'explication' || kind === 'explications') {
+    return {
+      label: 'la liste des explications',
+      extract: explanations.length ? extract('Liste des explications', '/explications', `Explications de la liste : ${explanations.map((d) => d.title).join(' ; ')}.`) : null,
+      always: false, related: explanations,
+    };
+  }
+  if (kind === 'fiche') {
+    const model = id ? db.prepare('SELECT id, name, structure_id FROM payslip_models WHERE id = ?').get(id) : null;
+    if (!model || (model.structure_id && !canView(model.structure_id))) {
+      return { label: 'la fiche de paie interactive', extract: null, always: false, related: [] };
+    }
+    const catTitle = categoryTitles(db);
+    // Comme à l'écran : une zone dont l'explication est réservée à une autre structure n'existe pas.
+    const blocks = db.prepare(`SELECT d.id, d.title, d.description, d.category, d.keywords
+      FROM payslip_zones z JOIN documents d ON d.id = z.document_id
+      WHERE z.model_id = ? AND (d.structure_id IS NULL OR d.structure_id IS ?) ORDER BY ROUND(z.y), z.x`).all(model.id, model.structure_id);
+    const room = blocks.length ? Math.max(Math.floor((PAGE_TEXT - 200) / blocks.length) - 40, 0) : 0;
+    const list = blocks.map((b, i) => {
+      const about = room > 30 ? cut(stripHtml(b.description), Math.min(room, 300)) : '';
+      return `${i + 1}. ${b.title}${about ? ` : ${about}` : ''}`;
+    }).join(' ');
+    const name = oneLine(model.name, 80);
+    return {
+      label: `la fiche de paie interactive « ${name} »`,
+      extract: extract(`Fiche de paie interactive « ${name} »`, '/fiche-de-paie', blocks.length
+        ? `Cette fiche de paie a ${blocks.length} bloc(s) à toucher ; chacun ouvre son explication. De haut en bas : ${list}`
+        : 'Cette fiche de paie n’a pas encore de bloc à toucher.'),
+      always: true, related: blocks.map((b) => explanationExtract(b, catTitle)),
+    };
+  }
+  if (kind === 'informations') {
+    const shown = corpus.filter((d) => d.kind !== 'explication');
+    const room = shown.length ? Math.max(Math.floor(PAGE_TEXT / shown.length) - 10, 60) : 0;
+    return {
+      label: 'la page « Informations et documents »',
+      extract: shown.length ? extract('Informations et documents', '/informations', shown.map((d) => `• ${cut(d.text, room)}`).join(' ')) : null,
+      always: false, related: [],
+    };
+  }
+  if (kind === 'accueil') {
+    const places = [
+      `les explications (/explications), ${explanations.length} au total`,
+      site.showPayslipPage === false ? null : 'la fiche de paie interactive, où l’on touche une ligne pour la comprendre (/fiche-de-paie)',
+      site.showInfoPage === false ? null : 'les informations et documents de la structure (/informations)',
+    ].filter(Boolean);
+    return {
+      label: 'la page d’accueil',
+      extract: extract('Accueil', '/', `ClearDoc aide les salariés à comprendre leur fiche de paie. Depuis l’accueil, on peut ouvrir : ${places.join(' ; ')}.`),
+      always: false, related: [],
+    };
+  }
+  return null;
+}
+
 export const UNKNOWN = 'INCONNU';
 
 /** Consignes de Cleary : uniquement les extraits fournis. */
-export function systemPrompt(name, structureName) {
+export function systemPrompt(name, structureName, pageLabel = null) {
   return [
     `Tu es ${name}, l'assistant du site ClearDoc, qui aide les salariés à comprendre leur fiche de paie.`,
     structureName ? `Le visiteur a choisi la structure « ${structureName} ».` : 'Le visiteur n’a pas choisi de structure.',
+    ...(pageLabel ? [`Page ouverte en ce moment devant le visiteur : ${pageLabel}. S'il dit « ça », « ici », « cette page » ou « cette ligne » sans autre précision, il parle de cette page.`] : []),
     'RÈGLES STRICTES :',
     '1. Tu réponds UNIQUEMENT avec les informations des EXTRAITS CLEARDOC donnés dans le message. Tu n’as aucun accès à Internet ni à d’autres sources, et tu n’utilises pas tes connaissances générales sur la paie.',
     `2. Si les extraits ne permettent pas de répondre, ou si la question n'a pas de rapport avec la fiche de paie ou ClearDoc, réponds exactement : ${UNKNOWN}`,
@@ -250,7 +358,7 @@ export function systemPrompt(name, structureName) {
 }
 
 export function contextMessage(snippets, question) {
-  const blocks = snippets.map((s, i) => `[${i + 1}] (${s.kind}) ${s.title}\n${s.text.slice(0, 1500)}`).join('\n\n');
+  const blocks = snippets.map((s, i) => `[${i + 1}] (${s.tag || s.kind}) ${s.title}\n${s.text.slice(0, s.max || 1500)}`).join('\n\n');
   return `EXTRAITS CLEARDOC :\n${blocks || '(aucun)'}\n\nQUESTION DU VISITEUR :\n${question}`;
 }
 

@@ -13,11 +13,17 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import express from 'express';
+import multer from 'multer';
 import { AdminActionError, parseCompany } from '../adminActions.js';
 import { SESSION_COOKIE } from '../accounts.js';
 import { adminScope, isProtected } from '../structures.js';
 import { looksLikePdf } from '../uploads.js';
 import { nextChange } from '../schedule.js';
+import { buildPayslipFile, fileSlug, readPayslipFile } from '../payslipFile.js';
+import { appBaseUrl } from '../kosmyBoard.js';
+
+/** Fiche importée : gardée en mémoire le temps de la lire (image de 10 Mo au plus, en base64 dans la page). */
+const payslipFileUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024, files: 1, fields: 8, fieldSize: 256 * 1024 } });
 
 class Forbidden extends AdminActionError {
   constructor(message = 'Vous ne gérez pas ce contenu') {
@@ -235,6 +241,47 @@ export function createContentRouter(o) {
 
   router.delete('/api/payslip-models/:id', requireAuth, loadModel, run((req, res) => {
     res.json(actions.deleteModel(req.params.id));
+  }));
+
+  /**
+   * Télécharger une fiche que le compte voit dans l'admin (par défaut, ou de ses structures) :
+   * `?only=image` l'image seule, sinon la page HTML avec ses blocs et leurs liens.
+   */
+  router.get('/api/payslip-models/:id/export', requireAuth, run((req, res) => {
+    const row = actions.getModel(req.params.id);
+    if (row.structure_id && !canManage(req, row.structure_id)) throw new Forbidden('Vous ne gérez pas cette fiche');
+    const { model, image, blocks } = actions.payslipExport(row.id, { full: scopeOf(req).full });
+    res.set('Cache-Control', 'no-store');
+    if (req.query.only === 'image') {
+      res.attachment(`${fileSlug(model.name)}.${image.ext}`);
+      return res.type(image.mime).send(image.buffer);
+    }
+    res.attachment(`${fileSlug(model.name)}.html`);
+    res.type('html').send(buildPayslipFile({ name: model.name, image, blocks, site: appBaseUrl(req) }));
+  }));
+
+  /**
+   * Importer une fiche (page téléchargée de ClearDoc, ou image seule) dans une nouvelle fiche.
+   * `dryRun=1` : rien n'est créé, on renvoie les blocs et l'explication retrouvée pour chacun.
+   * `links` (JSON) : pour chaque bloc, l'explication choisie (vide : bloc écarté).
+   */
+  router.post('/api/payslip-models/import', requireAuth, payslipFileUpload.single('file'), run((req, res) => {
+    if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
+    const structureId = req.body?.structureId || null;
+    mustManage(req, structureId, 'Choisissez une de vos structures pour cette fiche');
+    const file = readPayslipFile(req.file.buffer, req.file.originalname);
+    if (req.body?.dryRun === '1') {
+      const blocks = actions.matchPayslipBlocks(file.blocks, structureId)
+        .map(({ title, documentId, documentTitle, sure }) => ({ title, documentId, documentTitle, sure }));
+      return res.json({ _fromServer: true, name: file.name, blocks });
+    }
+    let links = null;
+    if (req.body?.links) {
+      try { links = JSON.parse(req.body.links); } catch { links = undefined; }
+      if (!Array.isArray(links)) return res.status(400).json({ error: 'Choix des explications illisible' });
+    }
+    const name = typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name : file.name;
+    res.status(201).json({ _fromServer: true, ...actions.importModel({ name, structureId, image: file.image, blocks: file.blocks, links }) });
   }));
 
   /**
