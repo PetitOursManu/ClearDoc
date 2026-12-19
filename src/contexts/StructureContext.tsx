@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { getCompanies, unlockCompany, Structure } from '@/config/apiConfig';
+import { useRefreshAt } from '@/hooks/useRefreshAt';
 
 const STORAGE_KEY = 'cleardoc.structure';
 
@@ -35,12 +36,14 @@ export function StructureProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(readStored);
   const [accessVersion, setAccessVersion] = useState(0);
+  const [nextChange, setNextChange] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
     try {
       const data = await getCompanies();
       if (!Array.isArray(data?.companies)) throw new Error('Liste des structures illisible');
       setStructures(data.companies);
+      setNextChange(data.nextChange ?? null);
       setLoaded(true);
     } catch {
       // Serveur injoignable : on garde la liste déjà lue et le choix du visiteur.
@@ -50,6 +53,7 @@ export function StructureProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => { refresh(); }, [refresh]);
+  useRefreshAt(nextChange, refresh);
 
   // Structure supprimée depuis : on oublie le choix (jamais à cause d'une simple coupure).
   useEffect(() => {

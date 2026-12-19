@@ -25,6 +25,8 @@ import { createAdminRouter } from './server/routes/admin.js';
 import { createInfoRouter } from './server/routes/info.js';
 import { createBackupRouter } from './server/routes/backup.js';
 import { createAgentRouter } from './server/routes/agent.js';
+import { createVideoAi } from './server/videoAi.js';
+import { createVideoAiRouter } from './server/routes/videoAi.js';
 import { migrateInfoBlocks, createInfoBlocks } from './server/infoBlocks.js';
 import {
   securityHeaders, trustProxySetting, allowedCorsOrigins, migrateSanitizeDescriptions,
@@ -611,6 +613,10 @@ app.post('/api/admin/remotion/uninstall', requireFullAdmin, (_req, res) => {
   }
 });
 
+// --- Services d'IA des vidéos (texte, voix) et texte à relire : server/routes/videoAi.js ---
+const videoAi = createVideoAi({ getSetting });
+app.use(createVideoAiRouter({ db, getSetting, setSetting, ai: videoAi, requireFullAdmin }));
+
 // --- Lecture des paramètres (clés masquées) ---
 app.get('/api/admin/settings', requireFullAdmin, (_req, res) => {
   res.json(adminActions.readMaskedSettings());
@@ -660,7 +666,7 @@ app.get('/api/admin/videos', requireFullAdmin, (_req, res) => {
 // --- Dernière vidéo générée mais non encore validée ---
 app.get('/api/admin/videos/pending', requireFullAdmin, (_req, res) => {
   try {
-    res.json({ pending: adminActions.getPendingVideo() });
+    res.json({ pending: adminActions.getPendingVideo(), rendering: renderInProgress });
   } catch (e) {
     sendActionError(res, e);
   }
@@ -678,7 +684,7 @@ app.post('/api/admin/videos/generate/:documentId', requireFullAdmin, async (req,
   }
 
   if (renderInProgress) {
-    sseWrite(res, { error: 'Un render est déjà en cours. Veuillez patienter.' });
+    sseWrite(res, { error: 'Une vidéo est déjà en cours de création. Patientez quelques minutes.' });
     return res.end();
   }
 
@@ -693,10 +699,12 @@ app.post('/api/admin/videos/generate/:documentId', requireFullAdmin, async (req,
     const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.documentId);
     if (!doc) throw new Error('Document introuvable');
 
-    const { theme, accentColor, quality, bg, engine, format, captions, mascot, transitions } = req.body || {};
+    const { theme, accentColor, quality, bg, engine, format, captions, mascot, transitions, script } = req.body || {};
     const { videoUrl } = await generateVideoForDocument({
       doc,
       getSetting,
+      ai: videoAi,
+      script: Array.isArray(script) ? script : undefined,
       send,
       projectRoot: __dirname,
       dataDir: DATA_DIR,

@@ -98,31 +98,25 @@ describe('voix-off', () => {
 
   test('avec horodatage : fichier écrit, durée et mots exacts', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cleardoc-audio-'));
-    const calls = [];
-    const fetchImpl = async (url) => {
-      calls.push(url);
+    const said = [];
+    const speak = async (text) => {
+      said.push(text);
       return {
-        ok: true,
-        json: async () => ({
-          audio_base64: Buffer.from('ID3fake').toString('base64'),
-          alignment: { characters: 'Le net'.split(''), character_start_times_seconds: [0, 0.1, 0.2, 0.3, 0.4, 0.5], character_end_times_seconds: [0.1, 0.2, 0.3, 0.4, 0.5, 2.0] },
-        }),
+        audio: Buffer.from('ID3fake'),
+        words: wordsFromAlignment({ characters: 'Le net'.split(''), character_start_times_seconds: [0, 0.1, 0.2, 0.3, 0.4, 0.5], character_end_times_seconds: [0.1, 0.2, 0.3, 0.4, 0.5, 2.0] }),
       };
     };
-    const [s] = await generateTimedAudio({ scenes, slug: 'v', apiKey: 'k', audioDir: dir, fetchImpl });
-    assert.match(calls[0], /with-timestamps$/);
+    const [s] = await generateTimedAudio({ scenes, slug: 'v', audioDir: dir, speak });
+    assert.deepEqual(said, ['Le net']);
     assert.equal(fs.readFileSync(path.join(dir, s.filename), 'utf-8'), 'ID3fake');
     assert.equal(s.frames, Math.ceil(2.0 * FPS) + 24);
     assert.deepEqual(s.words.map((w) => w.text), ['Le', 'net']);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test('sans horodatage : repli sur la voix simple, mots estimés', async () => {
+  test('sans horodatage : mots estimés', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cleardoc-audio-'));
-    const fetchImpl = async (url) => (url.endsWith('with-timestamps')
-      ? { ok: false, status: 404, text: async () => '' }
-      : { ok: true, arrayBuffer: async () => new Uint8Array(32000).buffer });
-    const [s] = await generateTimedAudio({ scenes, slug: 'v', apiKey: 'k', audioDir: dir, fetchImpl });
+    const [s] = await generateTimedAudio({ scenes, slug: 'v', audioDir: dir, speak: async () => ({ audio: Buffer.alloc(32000), words: null }) });
     assert.ok(s.frames > 24);
     assert.equal(s.words.length, 2);
     fs.rmSync(dir, { recursive: true, force: true });

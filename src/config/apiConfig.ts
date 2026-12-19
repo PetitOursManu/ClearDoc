@@ -461,10 +461,13 @@ export interface Structure {
   locked?: boolean;
   /** Vue admin seulement. */
   accessCode?: string;
+  /** Vue admin seulement : période d'affichage de l'image (instants ISO, null = sans limite). */
+  imageFrom?: string | null;
+  imageUntil?: string | null;
   content?: { documents: number; models: number; pdfs: number };
 }
 
-export type StructureFields = Partial<Pick<Structure, 'name' | 'description' | 'color' | 'logoUrl' | 'imageUrl' | 'visibility' | 'accessCode' | 'sortOrder'>>;
+export type StructureFields = Partial<Pick<Structure, 'name' | 'description' | 'color' | 'logoUrl' | 'imageUrl' | 'imageFrom' | 'imageUntil' | 'visibility' | 'accessCode' | 'sortOrder'>>;
 
 /** Structures que gère le compte connecté (toutes pour un compte admin), avec leur code. */
 export async function getAdminCompanies(): Promise<{ companies: Structure[] }> {
@@ -624,7 +627,73 @@ export async function getGeneratedVideos(): Promise<{ videos: GeneratedVideo[] }
 
 export interface PendingVideo { documentId: string; title: string; videoUrl: string; createdAt: number | null; }
 
-export async function getPendingVideo(): Promise<{ pending: PendingVideo | null }> {
+export type VideoAiKind = 'text' | 'voice';
+
+export interface VideoAiProvider {
+  label: string;
+  /** Masquée : « ***1234 ». */
+  key: string;
+  keyFromEnv: boolean;
+  noKey: boolean;
+  ready: boolean;
+  model: string;
+  defaultModel: string;
+  ownAddress: boolean;
+  baseUrl: string;
+  voice?: string;
+  defaultVoice?: string;
+  timed?: boolean;
+}
+
+/** Services d'IA des vidéos : celui choisi et les réglages de chacun. */
+export type VideoAi = Record<VideoAiKind, { provider: string; ready: boolean; providers: Record<string, VideoAiProvider> }>;
+
+export interface VoiceModel { id: string; label: string; voices: { id: string; label: string; french: boolean }[] }
+
+/** Une scène du texte d'une vidéo (champs selon le moteur). */
+export interface VideoScene {
+  type?: string;
+  titre: string;
+  voix: string;
+  ecran: string;
+  icone?: string;
+  chiffre?: number | null;
+  suffixe?: string;
+  libelle?: string;
+  etapes?: string[];
+}
+
+const VIDEO_AI_URL = `${API_CONFIG.baseUrl}/api/admin/video-ai`;
+/** L'IA et la voix peuvent prendre du temps. */
+const VIDEO_AI_TIMEOUT = 130000;
+
+export async function getVideoAi(): Promise<VideoAi> {
+  return fetchForMutation(VIDEO_AI_URL, { method: 'GET' });
+}
+
+export async function saveVideoAi(values: Partial<Record<VideoAiKind, { provider: string; model?: string; baseUrl?: string; voice?: string; key?: string }>>): Promise<VideoAi> {
+  return fetchForMutation(VIDEO_AI_URL, { method: 'PUT', body: JSON.stringify(values) });
+}
+
+export async function getVoiceModels(provider: string): Promise<{ models: VoiceModel[] }> {
+  return fetchForMutation(`${VIDEO_AI_URL}/voices?provider=${encodeURIComponent(provider)}`, { method: 'GET' }, 30000);
+}
+
+export async function testVideoText(): Promise<{ text: string; ms: number }> {
+  return fetchForMutation(`${VIDEO_AI_URL}/test-text`, { method: 'POST' }, VIDEO_AI_TIMEOUT);
+}
+
+export async function testVideoVoice(): Promise<Blob> {
+  const res = await fetch(`${VIDEO_AI_URL}/test-voice`, { method: 'POST', credentials: 'include', signal: AbortSignal.timeout(VIDEO_AI_TIMEOUT) });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'Essai impossible');
+  return res.blob();
+}
+
+export async function writeVideoScript(documentId: string, engine: string): Promise<{ scenes: VideoScene[] }> {
+  return fetchForMutation(`${API_CONFIG.adminVideosUrl}/script/${documentId}`, { method: 'POST', body: JSON.stringify({ engine }) }, VIDEO_AI_TIMEOUT);
+}
+
+export async function getPendingVideo(): Promise<{ pending: PendingVideo | null; rendering?: boolean }> {
   return fetchForMutation(`${API_CONFIG.adminVideosUrl}/pending`, { method: 'GET' });
 }
 
@@ -821,15 +890,20 @@ export interface InfoBlock {
   structureId: string | null;
   type: InfoBlockType;
   title: string;
+  /** Petite description sous le titre. */
+  subtitle: string;
   // Contenu propre à chaque type (voir server/infoBlocks.js).
   content: Record<string, unknown>;
   style: InfoBlockStyle;
   visible: boolean;
+  /** Période d'affichage (vue admin seulement) : instants ISO, null = sans limite. */
+  showFrom?: string | null;
+  showUntil?: string | null;
   sortOrder: number;
   editable?: boolean;
 }
 
-export async function getInfoBlocks(structureId?: string | null): Promise<{ common: InfoBlock[]; own: InfoBlock[]; locked?: boolean }> {
+export async function getInfoBlocks(structureId?: string | null): Promise<{ common: InfoBlock[]; own: InfoBlock[]; locked?: boolean; nextChange?: string | null }> {
   const q = structureId ? `?structure=${encodeURIComponent(structureId)}` : '';
   return fetchForMutation(`${API_CONFIG.baseUrl}/api/info-blocks${q}`, { method: 'GET' });
 }

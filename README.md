@@ -255,7 +255,7 @@ The layout adapts from folded-phone cover screens (280 px) to large screens, inc
 
 ### Information blocks
 
-Each structure (and the whole group) has its own **information** page, laid out by its admins in **Admin → Informations**: text (rich editor), callout (info, good news, warning, tip), useful links, contact (phone and email are tappable), image (upload or https address, with a description for people who cannot see it), button, divider. Each block has its own style: background (palette colours, any colour, gradient), text colour, text and title fonts (Nunito, Fredoka, Lexend, Merriweather, Playfair Display, Caveat), size, alignment, width (full, two thirds, half, third), corners, shadow, appear animation (rise, fade, zoom, slide, bounce, or continuous float / breathe) with a delay, and an emoji before the title. A live preview shows the result; blocks can be hidden, reordered and deleted. Everything is checked again by the server (cleaned HTML, safe links only, closed lists of fonts and animations).
+Each structure (and the whole group) has its own **information** page, laid out by its admins in **Admin → Informations**: text (rich editor), callout (info, good news, warning, tip), useful links, contact (phone and email are tappable), image (upload or https address, with a description for people who cannot see it), button, divider. Each block has its own style: background (palette colours, any colour, gradient), text colour, text and title fonts (Nunito, Fredoka, Lexend, Merriweather, Playfair Display, Caveat), size, alignment, width (full, two thirds, half, third), corners, shadow, appear animation (rise, fade, zoom, slide, bounce, or continuous float / breathe) with a delay, and an emoji before the title. A short description can be added under the title. A block can be **scheduled**: it appears and disappears at the chosen dates and times (the time of the admin's device), also for Cleary, and a page left open updates by itself. A live preview shows the result; blocks can be hidden, reordered and deleted. Everything is checked again by the server (cleaned HTML, safe links only, closed lists of fonts and animations).
 
 ## Structures
 
@@ -288,7 +288,7 @@ Zones are stored as percentages of the image dimensions, so they stay correctly 
 
 ## Explainer videos
 
-**Admin → Vidéos** (`admin` accounts) turns an explanation into a short narrated video: an OpenAI-compatible AI writes the scenes, ElevenLabs reads them, Remotion renders the MP4 on the server (install it from the same page; the server needs the Chromium libraries listed in `nixpacks.toml`). A generated video is only published after you watch and approve it.
+**Admin → Vidéos** (`admin` accounts) turns an explanation into a short narrated video: the AI service of your choice writes the script, you review and correct it, the voice service of your choice reads it, Remotion renders the MP4 on the server (install it from the same page; the server needs the Chromium libraries listed in `nixpacks.toml`). A generated video is only published after you watch and approve it.
 
 Two engines:
 
@@ -296,6 +296,8 @@ Two engines:
 - **Classic**: the previous engine and its themes.
 
 "Install Remotion" installs `remotion`, `@remotion/cli`, `@remotion/transitions` and `@remotion/media-utils` at the same pinned version (and becomes "Update Remotion" when a package is missing).
+
+**AI and voice services** (tab "IA et voix"): one service writes the script (the same choice as Cleary: OpenRouter, OpenAI, Anthropic, Mistral AI, Groq, DeepSeek, Ollama, any OpenAI-compatible address), another one speaks (ElevenLabs, OpenRouter, Mistral AI, OpenAI, or any service with an OpenAI-style `/audio/speech`, such as a self-hosted Kokoro). Several can be set up at once: each keeps its key, model and voice, and one click switches. Both have a try button. ElevenLabs gives the exact time of every word for the captions; with the others it is estimated from the real length of the audio. The former settings (`AI_API_KEY`, `AI_API_BASE_URL`, `AI_MODEL`, `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, also as environment variables or from Kosmy Board) keep working as those of their own service.
 
 ## Cleary, the assistant
 
@@ -435,7 +437,7 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `POST` | `/api/companies/:id/unlock` | No | `code`: opens a reserved structure in this browser for 30 days |
 | `GET` | `/api/admin/companies` | Yes | Structures the account manages, with their code and content counts |
 | `POST` | `/api/companies` | `admin` | Create a structure |
-| `PATCH` | `/api/companies/:id` | Yes (its admins) | `name`, `description`, `color`, `logoUrl`, `imageUrl`, `visibility` (`public` / `code`), `accessCode`, `sortOrder` (`admin` accounts) |
+| `PATCH` | `/api/companies/:id` | Yes (its admins) | `name`, `description`, `color`, `logoUrl`, `imageUrl`, `imageFrom`, `imageUntil` (display period of the picture), `visibility` (`public` / `code`), `accessCode`, `sortOrder` (`admin` accounts) |
 | `DELETE` | `/api/companies/:id` | `admin` | 409 while it still has its own content |
 | `GET` | `/api/pdf-files` | No / Yes | `?company_id=` for visitors (403 `locked` without the code); without it, admins only |
 | `POST` | `/api/pdf-files/upload` | Yes | Field `pdf` (max 20 MB), `name`, `structureId` (empty = shared library, `admin` accounts) |
@@ -449,7 +451,7 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 |---|---|---|---|
 | `GET` | `/api/info-blocks` | No | `?structure=`: `common` and `own` visible blocks (`locked` without the code) |
 | `GET` | `/api/admin/info-blocks` | Yes | Blocks the account sees, with `editable` |
-| `POST` | `/api/info-blocks` | Yes | `structureId` (empty = common, `admin` accounts), `type`, `title`, `content`, `style`, `visible` |
+| `POST` | `/api/info-blocks` | Yes | `structureId` (empty = common, `admin` accounts), `type`, `title`, `subtitle`, `content`, `style`, `visible`, `showFrom`, `showUntil` (ISO dates with their time zone, empty = no limit) |
 | `PATCH` / `DELETE` | `/api/info-blocks/:id` | Yes | Its structure's admins (common: `admin` accounts) |
 | `POST` | `/api/info-blocks/reorder` | Yes | `structureId`, `ids` (every block of that structure, in the new order) |
 
@@ -473,6 +475,15 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `POST` | `/api/agent/transcribe` | No | Field `audio` (10 MB) → `text` |
 | `GET` / `PUT` | `/api/admin/agent` | `admin` | Settings; keys masked and write-only |
 | `POST` | `/api/admin/agent/test` | `admin` | Try a question |
+
+### Video AI and voice (`admin` accounts only)
+
+| Method | Route | Notes |
+|---|---|---|
+| `GET` / `PUT` | `/api/admin/video-ai` | Chosen `text` and `voice` services with the settings of each; keys masked and write-only |
+| `GET` | `/api/admin/video-ai/voices` | `?provider=`: models and voices offered, French voices first |
+| `POST` | `/api/admin/video-ai/test-text`, `/test-voice` | Try the chosen service (text, or an audio file) |
+| `POST` | `/api/admin/videos/script/:documentId` | Script proposed by the AI, to review; sent back as `script` when creating the video |
 
 ### Export and import (`admin` accounts only)
 

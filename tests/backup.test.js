@@ -287,17 +287,18 @@ describe('réglages liés à une clé', () => {
     const get = (k) => D.db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
     put(C, {
       KOSMY_BOARD_ISSUER: 'https://ancien', KOSMY_BOARD_CLIENT_ID: 'ancien', KOSMY_BOARD_CLIENT_SECRET: 's1',
-      AI_API_KEY: 'k1', AI_API_BASE_URL: 'https://ia-ancienne/v1', AGENT_API_KEY: 'k2',
+      VIDEO_AI: '{"text":{"provider":"custom","options":{"custom":{"baseUrl":"https://ailleurs/v1"}}}}', AI_API_KEY: 'k1', AI_API_BASE_URL: 'https://ia-ancienne/v1', AGENT_API_KEY: 'k2',
       AGENT_SETTINGS: JSON.stringify({ name: 'Cleo', provider: 'custom', baseUrl: 'https://agent-ancien/v1', sttProvider: 'openai' }),
     });
     put(D, {
       KOSMY_BOARD_ISSUER: 'https://neuf', KOSMY_BOARD_CLIENT_ID: 'neuf', KOSMY_BOARD_CLIENT_SECRET: 's2',
-      AI_API_KEY: 'k3', AI_API_BASE_URL: 'https://ia-neuve/v1', AGENT_API_KEY: 'k4', AGENT_SETTINGS: JSON.stringify({ provider: 'mistral' }),
+      VIDEO_AI: '{"text":{"provider":"openrouter"}}', AI_API_KEY: 'k3', AI_API_BASE_URL: 'https://ia-neuve/v1', AGENT_API_KEY: 'k4', AGENT_SETTINGS: JSON.stringify({ provider: 'mistral' }),
     });
     assert.equal((await importInto(D, await exportFrom(C))).status, 200);
     assert.equal(get('KOSMY_BOARD_CLIENT_ID'), 'neuf');
     assert.equal(get('KOSMY_BOARD_ISSUER'), 'https://neuf');
     assert.equal(get('AI_API_BASE_URL'), 'https://ia-neuve/v1');
+    assert.equal(get('VIDEO_AI'), '{"text":{"provider":"openrouter"}}', 'service des vidéos gardé avec sa clé');
     const agent = JSON.parse(get('AGENT_SETTINGS'));
     assert.equal(agent.provider, 'mistral');
     assert.equal(agent.baseUrl, undefined, 'la clé d’ici ne part jamais vers l’adresse de l’archive');

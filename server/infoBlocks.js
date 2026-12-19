@@ -8,6 +8,7 @@
  */
 import { v4 as uuidv4 } from 'uuid';
 import { sanitizeRichHtml } from './security.js';
+import { cleanPeriod, isShown, nextChange } from './schedule.js';
 
 export const BLOCK_TYPES = ['text', 'links', 'image', 'callout', 'contact', 'button', 'divider'];
 export const FONTS = ['nunito', 'fredoka', 'merriweather', 'playfair', 'caveat', 'lexend'];
@@ -137,9 +138,12 @@ export function parseBlock(row) {
     structureId: row.structure_id || null,
     type: row.type,
     title: row.title || '',
+    subtitle: row.subtitle || '',
     content,
     style,
     visible: row.visible !== 0,
+    showFrom: row.show_from || null,
+    showUntil: row.show_until || null,
     sortOrder: row.sort_order || 0,
     updatedAt: row.updated_at,
   };
@@ -161,13 +165,18 @@ export function migrateInfoBlocks(db) {
     );
     CREATE INDEX IF NOT EXISTS info_blocks_structure ON info_blocks (structure_id, sort_order);
   `);
+  const cols = db.prepare('PRAGMA table_info(info_blocks)').all().map((c) => c.name);
+  for (const [name, def] of [['subtitle', "TEXT NOT NULL DEFAULT ''"], ['show_from', 'TEXT DEFAULT NULL'], ['show_until', 'TEXT DEFAULT NULL']]) {
+    if (!cols.includes(name)) db.exec(`ALTER TABLE info_blocks ADD COLUMN ${name} ${def}`);
+  }
 }
 
 /** Opérations sur les blocs (les droits sont vérifiés par les routes). */
-export function createInfoBlocks(db) {
+export function createInfoBlocks(db, { now = Date.now } = {}) {
   const get = (id) => db.prepare('SELECT * FROM info_blocks WHERE id = ?').get(id);
 
-  function list(structureIds, { common = true, onlyVisible = false } = {}) {
+  /** `onlyVisible` : ni les blocs masqués, ni ceux hors de leur période d'affichage. */
+  function list(structureIds, { common = true, onlyVisible = false, anyPeriod = false } = {}) {
     const ids = [...new Set(structureIds || [])];
     const parts = [];
     if (common) parts.push('structure_id IS NULL');
@@ -175,7 +184,13 @@ export function createInfoBlocks(db) {
     if (!parts.length) return [];
     const vis = onlyVisible ? ' AND visible = 1' : '';
     return db.prepare(`SELECT * FROM info_blocks WHERE (${parts.join(' OR ')})${vis}
-                       ORDER BY (structure_id IS NOT NULL), sort_order, created_at`).all(...ids).map(parseBlock);
+                       ORDER BY (structure_id IS NOT NULL), sort_order, created_at`).all(...ids).map(parseBlock)
+      .filter((b) => !onlyVisible || anyPeriod || isShown(b.showFrom, b.showUntil, now()));
+  }
+
+  /** Prochain changement d'affichage parmi ces blocs (début ou fin d'une période). */
+  function nextListChange(structureIds) {
+    return nextChange(list(structureIds, { onlyVisible: true, anyPeriod: true }).map((b) => ({ from: b.showFrom, until: b.showUntil })), now());
   }
 
   function listAll() {
@@ -183,17 +198,18 @@ export function createInfoBlocks(db) {
       .all().map(parseBlock);
   }
 
-  function create({ structureId = null, type, title, content, style, visible = true }) {
+  function create({ structureId = null, type, title, subtitle, content, style, visible = true, showFrom, showUntil }) {
     if (!BLOCK_TYPES.includes(type)) throw new BlockError('Type de bloc inconnu');
     if (structureId && !db.prepare('SELECT 1 FROM companies WHERE id = ?').get(structureId)) {
       throw new BlockError('Structure introuvable');
     }
+    const period = cleanPeriod(showFrom, showUntil);
     const id = uuidv4();
     const last = db.prepare('SELECT MAX(sort_order) AS m FROM info_blocks WHERE structure_id IS ?').get(structureId ?? null).m;
-    db.prepare(`INSERT INTO info_blocks (id, structure_id, type, title, content, style, visible, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, structureId ?? null, type, text(title, 160), JSON.stringify(cleanContent(type, content)),
-        JSON.stringify(cleanStyle(style)), visible ? 1 : 0, (last ?? -1) + 1);
+    db.prepare(`INSERT INTO info_blocks (id, structure_id, type, title, subtitle, content, style, visible, show_from, show_until, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, structureId ?? null, type, text(title, 160), text(subtitle, 300), JSON.stringify(cleanContent(type, content)),
+        JSON.stringify(cleanStyle(style)), visible ? 1 : 0, period.from, period.until, (last ?? -1) + 1);
     return parseBlock(get(id));
   }
 
@@ -205,8 +221,13 @@ export function createInfoBlocks(db) {
     const content = fields.content !== undefined ? cleanContent(row.type, fields.content) : block.content;
     const style = fields.style !== undefined ? cleanStyle(fields.style) : block.style;
     const visible = fields.visible !== undefined ? (fields.visible ? 1 : 0) : (block.visible ? 1 : 0);
-    db.prepare(`UPDATE info_blocks SET title = ?, content = ?, style = ?, visible = ?, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?`).run(title, JSON.stringify(content), JSON.stringify(style), visible, id);
+    const subtitle = fields.subtitle !== undefined ? text(fields.subtitle, 300) : block.subtitle;
+    const period = fields.showFrom !== undefined || fields.showUntil !== undefined
+      ? cleanPeriod(fields.showFrom !== undefined ? fields.showFrom : block.showFrom, fields.showUntil !== undefined ? fields.showUntil : block.showUntil)
+      : { from: block.showFrom, until: block.showUntil };
+    db.prepare(`UPDATE info_blocks SET title = ?, subtitle = ?, content = ?, style = ?, visible = ?, show_from = ?, show_until = ?,
+                updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+      .run(title, subtitle, JSON.stringify(content), JSON.stringify(style), visible, period.from, period.until, id);
     return parseBlock(get(id));
   }
 
@@ -227,5 +248,5 @@ export function createInfoBlocks(db) {
     })();
   }
 
-  return { get: (id) => parseBlock(get(id)), list, listAll, create, update, remove, reorder };
+  return { get: (id) => parseBlock(get(id)), list, nextListChange, listAll, create, update, remove, reorder };
 }

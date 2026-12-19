@@ -9,6 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AdminPageHeader } from '@/components/admin/AdminLayout';
 import { Cleary } from '@/components/Cleary';
+import { Markdown } from '@/components/Markdown';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   getAgentAdmin, saveAgentAdmin, testAgent, uploadImage, AgentAdmin, AgentMood, AgentSettings, AgentReply,
@@ -251,7 +252,7 @@ export function AgentSettingsPage() {
             <div className="rounded-2xl bg-muted p-4 flex gap-3">
               <Cleary className="h-16 w-14 shrink-0" mood={result.mood} sprite={draft.sprites[result.mood] || null} />
               <div className="text-sm space-y-1">
-                <p className="whitespace-pre-line">{result.answer}</p>
+                <Markdown>{result.answer}</Markdown>
                 <p className="text-xs text-muted-foreground">{result.model} · {result.ms} ms · {result.sources.map(s => s.title).join(', ') || 'aucune source'}</p>
               </div>
             </div>

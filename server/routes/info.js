@@ -7,6 +7,7 @@ import express from 'express';
 import { SESSION_COOKIE } from '../accounts.js';
 import { adminScope } from '../structures.js';
 import { BlockError } from '../infoBlocks.js';
+import { ScheduleError } from '../schedule.js';
 
 /**
  * @param {object} o
@@ -28,7 +29,7 @@ export function createInfoRouter({ db, blocks, sessions, access, requireAuth }) 
     return structureId ? scope.has(structureId) : scope.full;
   };
   const fail = (res, err) => {
-    if (err instanceof BlockError) return res.status(400).json({ error: err.message });
+    if (err instanceof BlockError || err instanceof ScheduleError) return res.status(400).json({ error: err.message });
     console.error('[info-blocks]', err);
     res.status(500).json({ error: 'Erreur interne du serveur' });
   };
@@ -38,10 +39,13 @@ export function createInfoRouter({ db, blocks, sessions, access, requireAuth }) 
     try {
       const company = companyRow(req.query.structure);
       const locked = Boolean(company) && !access.canView(req, company, optionalScope(req));
-      const list = blocks.list(company && !locked ? [company.id] : [], { common: true, onlyVisible: true });
+      const ids = company && !locked ? [company.id] : [];
+      // Les dates de programmation restent dans l'admin.
+      const list = blocks.list(ids, { onlyVisible: true }).map(({ showFrom: _from, showUntil: _until, ...b }) => b);
       res.json({
         common: list.filter((b) => !b.structureId),
         own: list.filter((b) => b.structureId),
+        nextChange: blocks.nextListChange(ids),
         ...(locked ? { locked: true } : {}),
       });
     } catch (err) { fail(res, err); }

@@ -9,7 +9,8 @@
 
 import fs from 'fs';
 import path from 'path';
-import { slugify, toPascalCase, mp3ToFrames } from './videoGenerator.js';
+import { slugify, toPascalCase, audioToFrames, audioExtension, parseModelJson } from './videoGenerator.js';
+import { audioSeconds } from './audioDuration.js';
 
 export const FPS = 30;
 export const FORMATS = { landscape: { width: 1920, height: 1080 }, portrait: { width: 1080, height: 1920 } };
@@ -27,7 +28,7 @@ const ICONS = {
 };
 
 /* ============================================================
- * 1. Scènes (IA compatible OpenAI)
+ * 1. Scènes (écrites par l'IA choisie)
  * ============================================================ */
 
 export function studioPrompt(titre, description) {
@@ -93,35 +94,14 @@ export function normalizeScenes(raw) {
   return out;
 }
 
-export async function generateStudioScenes({ titre, description, apiKey, baseUrl, model, fetchImpl = fetch }) {
-  if (!apiKey) throw new Error('Clé API IA manquante (AI_API_KEY)');
-  const url = `${(baseUrl || 'https://api.deepseek.com/v1').replace(/\/$/, '')}/chat/completions`;
-  const res = await fetchImpl(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model: model || 'deepseek-chat',
-      max_tokens: 2000,
-      temperature: 0.6,
-      messages: [{ role: 'user', content: studioPrompt(titre, description) }],
-    }),
-  });
-  if (!res.ok) throw new Error(`Erreur API IA (${res.status}): ${(await res.text().catch(() => '')).slice(0, 300)}`);
-  const data = await res.json();
-  let content = String(data?.choices?.[0]?.message?.content || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  let parsed;
-  try { parsed = JSON.parse(content); } catch {
-    const m = content.match(/\{[\s\S]*\}/);
-    if (!m) throw new Error('Réponse IA non lisible');
-    parsed = JSON.parse(m[0]);
-  }
-  const scenes = normalizeScenes(parsed);
+export async function generateStudioScenes({ titre, description, writeText }) {
+  const scenes = normalizeScenes(parseModelJson(await writeText(studioPrompt(titre, description), { temperature: 0.6 })));
   if (!scenes.length) throw new Error('Aucune scène générée par l’IA');
   return scenes;
 }
 
 /* ============================================================
- * 2. Voix-off avec horodatage des mots (ElevenLabs)
+ * 2. Voix-off et instant de chaque mot
  * ============================================================ */
 
 /** Mots et instants (secondes) à partir de l'alignement caractère par caractère d'ElevenLabs. */
@@ -158,36 +138,17 @@ export function estimateWords(text, durationSec) {
   });
 }
 
-export async function generateTimedAudio({ scenes, slug, apiKey, voiceId, audioDir, fetchImpl = fetch }) {
-  if (!apiKey) throw new Error('Clé API ElevenLabs manquante (ELEVENLABS_API_KEY)');
+/** Voix de chaque scène. `speak` : { audio, words } ; sans instants, les mots sont répartis à l'estime. */
+export async function generateTimedAudio({ scenes, slug, speak, audioDir }) {
   fs.mkdirSync(audioDir, { recursive: true });
-  const voice = voiceId || 'O31r762Gb3WFygrEOGh0';
   const out = [];
   for (const scene of scenes) {
-    const filename = `${slug}_${scene.id}.mp3`;
-    const filepath = path.join(audioDir, filename);
-    const body = JSON.stringify({
-      text: scene.voix,
-      model_id: 'eleven_multilingual_v2',
-      voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.3, use_speaker_boost: true },
-    });
-    const headers = { 'xi-api-key': apiKey, 'Content-Type': 'application/json' };
-    let words = null;
-    let duration = null;
-    const timed = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/with-timestamps`, { method: 'POST', headers, body });
-    if (timed.ok) {
-      const data = await timed.json();
-      fs.writeFileSync(filepath, Buffer.from(String(data.audio_base64 || ''), 'base64'));
-      words = wordsFromAlignment(data.alignment || data.normalized_alignment);
-      duration = words.length ? words[words.length - 1].end : null;
-    } else {
-      // Repli : voix sans horodatage, mots répartis à l'estime.
-      const plain = await fetchImpl(`https://api.elevenlabs.io/v1/text-to-speech/${voice}`, { method: 'POST', headers, body });
-      if (!plain.ok) throw new Error(`Erreur ElevenLabs (${plain.status}): ${(await plain.text().catch(() => '')).slice(0, 300)}`);
-      fs.writeFileSync(filepath, Buffer.from(await plain.arrayBuffer()));
-    }
-    const frames = duration ? Math.ceil(duration * FPS) + TAIL_FRAMES : mp3ToFrames(filepath, FPS, TAIL_FRAMES);
-    if (!words) words = estimateWords(scene.voix, (frames - TAIL_FRAMES) / FPS);
+    const { audio, words: timed } = await speak(scene.voix);
+    const filename = `${slug}_${scene.id}.${audioExtension(audio)}`;
+    fs.writeFileSync(path.join(audioDir, filename), audio);
+    const spoken = timed?.length ? Math.max(timed[timed.length - 1].end, audioSeconds(audio)) : 0;
+    const frames = spoken ? Math.ceil(spoken * FPS) + TAIL_FRAMES : audioToFrames(audio, FPS, TAIL_FRAMES);
+    const words = timed?.length ? timed : estimateWords(scene.voix, (frames - TAIL_FRAMES) / FPS);
     out.push({ ...scene, filename, frames, words });
   }
   return out;

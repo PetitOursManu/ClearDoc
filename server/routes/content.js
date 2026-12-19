@@ -17,6 +17,7 @@ import { AdminActionError, parseCompany } from '../adminActions.js';
 import { SESSION_COOKIE } from '../accounts.js';
 import { adminScope, isProtected } from '../structures.js';
 import { looksLikePdf } from '../uploads.js';
+import { nextChange } from '../schedule.js';
 
 class Forbidden extends AdminActionError {
   constructor(message = 'Vous ne gérez pas ce contenu') {
@@ -136,11 +137,13 @@ export function createContentRouter(o) {
 
   router.get('/api/companies', run((req, res) => {
     const scope = optionalScope(req);
-    const companies = actions.listCompanies().map((row) => ({
+    const rows = actions.listCompanies();
+    const companies = rows.map((row) => ({
       ...parseCompany(row),
       locked: isProtected(row) && !access.canView(req, row, scope),
     }));
-    res.json({ _fromServer: true, companies });
+    const periods = rows.filter((r) => r.image_path).map((r) => ({ from: r.image_from, until: r.image_until }));
+    res.json({ _fromServer: true, companies, nextChange: nextChange(periods) });
   }));
 
   router.get('/api/admin/companies', requireAuth, run((req, res) => {

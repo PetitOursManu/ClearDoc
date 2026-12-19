@@ -325,6 +325,20 @@ describe('structures', () => {
     assert.equal((await call(`/api/documents/${doc.json.id}`, { method: 'DELETE', jar })).status, 200);
     assert.equal(fs.existsSync(file), true, 'encore utilisée par la structure');
 
+    // Image programmée : visible pendant sa période seulement, toujours dans l'admin.
+    const period = (imageFrom, imageUntil) => call(`/api/companies/${ids.s1}`, { method: 'PATCH', jar, body: { imageFrom, imageUntil } });
+    const [past, soon, later] = [-3600_000, 3600_000, 7200_000].map((d) => new Date(Date.now() + d).toISOString());
+    const planned = await period(soon, later);
+    assert.deepEqual([planned.json.imageUrl, planned.json.imageFrom], ['/uploads/creche.webp', soon]);
+    assert.equal(await shown(), null);
+    const list = (await call('/api/companies')).json;
+    assert.equal(list.nextChange, soon);
+    assert.equal('imageFrom' in list.companies[0], false);
+    assert.equal((await period(past, soon)).status, 200);
+    assert.equal(await shown(), '/uploads/creche.webp');
+    assert.equal((await period(soon, past)).status, 400);
+    await period(null, null);
+
     assert.equal((await set(null)).json.imageUrl, null);
     assert.equal(await shown(), null);
   });
