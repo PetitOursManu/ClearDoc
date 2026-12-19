@@ -69,7 +69,7 @@ function startApp() {
   const delSetting = (k) => db.prepare('DELETE FROM settings WHERE key = ?').run(k);
   const actions = createAdminActions({
     db, getSetting, setSetting, delSetting, uploadsDir, videosDir: dir,
-    watermarkPath: path.join(dir, 'watermark.png'), remotionDir: path.join(dir, 'no-remotion'),
+    watermarkPath: path.join(dir, 'watermark.png'),
   });
   const auth = createAuth({ db, jwtSecret: SECRET, secure: false });
   const access = createStructureAccess({ db, jwtSecret: SECRET, secure: false });

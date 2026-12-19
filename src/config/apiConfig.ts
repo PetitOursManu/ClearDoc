@@ -655,7 +655,9 @@ export async function deleteAccount(id: string): Promise<{ ok: boolean }> {
 // VIDEO GENERATOR (admin)
 // ============================================
 
-export interface RemotionStatus { installed: boolean; version: string | null; missing?: string[]; }
+export interface RemotionStatus { installed: boolean; version: string | null; missing?: string[]; /** Installation ou mise à jour en cours sur le serveur. */ installing?: boolean; }
+/** `next` : version majeure suivante, que ClearDoc n'utilise pas encore. */
+export interface RemotionLatest { version: string; next: string | null; }
 export interface GeneratedVideo { documentId: string; title: string; videoUrl: string; }
 
 export async function getAdminSettings(): Promise<Record<string, string | boolean>> {
@@ -671,6 +673,10 @@ export async function saveAdminSettings(settings: Record<string, string>): Promi
 
 export async function getRemotionStatus(): Promise<RemotionStatus> {
   return fetchForMutation(API_CONFIG.remotionStatusUrl, { method: 'GET' });
+}
+
+export async function getRemotionLatest(): Promise<RemotionLatest> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/remotion/latest`, { method: 'GET' }, 30000);
 }
 
 export async function uninstallRemotion(): Promise<any> {

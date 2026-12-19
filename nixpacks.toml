@@ -1,6 +1,6 @@
 # nixpacks.toml
 # Coolify build ClearDoc avec Nixpacks. Remotion télécharge le binaire Chromium
-# au runtime (bouton "Installer Remotion"), mais Chromium a besoin de librairies
+# au runtime (Admin > Vidéos > Moteur, dans data/), mais Chromium a besoin de librairies
 # système absentes de l'image par défaut.
 #
 # IMPORTANT : l'image de base Nixpacks est Ubuntu 24.04 (Noble). Suite à la

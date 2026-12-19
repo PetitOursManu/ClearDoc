@@ -15,7 +15,6 @@ import { v4 as uuidv4 } from 'uuid';
 import { sanitizeRichHtml } from './security.js';
 import { imageKind, isUploadedImage, uploadName } from './uploads.js';
 import { cleanPeriod, isShown, ScheduleError } from './schedule.js';
-import { STUDIO_PACKAGES } from '../services/videoStudio.js';
 
 export class AdminActionError extends Error {
   /**
@@ -114,10 +113,10 @@ export function parseDocument(row) {
  * @param {string} o.uploadsDir
  * @param {string} o.videosDir
  * @param {string} o.watermarkPath
- * @param {string} o.remotionDir  node_modules/remotion
+ * @param {() => object} [o.engineStatus]  état du moteur vidéo (services/videoEngine.js)
  */
 export function createAdminActions(o) {
-  const { db, getSetting, setSetting, delSetting, uploadsDir, videosDir, watermarkPath, remotionDir } = o;
+  const { db, getSetting, setSetting, delSetting, uploadsDir, videosDir, watermarkPath, engineStatus } = o;
   const fail = (status, code, message, params) => { throw new AdminActionError(status, code, message, params); };
   const getDoc = (id) => db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
 
@@ -769,21 +768,7 @@ export function createAdminActions(o) {
 
   /* ---------- Vidéos ---------- */
 
-  function remotionStatus() {
-    const installed = fs.existsSync(remotionDir);
-    let version = null;
-    if (installed) {
-      try {
-        version = JSON.parse(fs.readFileSync(path.join(remotionDir, 'package.json'), 'utf-8')).version;
-      } catch {
-        // package.json illisible, on ignore
-      }
-    }
-    // Paquets du moteur Studio 2027 absents (une mise à jour de Remotion les installe).
-    const nodeModules = path.dirname(remotionDir);
-    const missing = STUDIO_PACKAGES.filter((p) => !fs.existsSync(path.join(nodeModules, ...p.split('/'))));
-    return { installed, version, missing };
-  }
+  const remotionStatus = () => engineStatus?.() ?? { installed: false, version: null, missing: [], installing: false };
 
   function watermarkStatus() {
     const exists = fs.existsSync(watermarkPath);

@@ -52,7 +52,7 @@ before(async () => {
 
   const getSetting = (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value || null;
   const actions = createAdminActions({
-    db, getSetting, setSetting: () => {}, delSetting: () => {}, uploadsDir: '.', videosDir: '.', watermarkPath: './w.png', remotionDir: './none',
+    db, getSetting, setSetting: () => {}, delSetting: () => {}, uploadsDir: '.', videosDir: '.', watermarkPath: './w.png',
   });
   const auth = createAuth({ db, jwtSecret: SECRET, secure: false });
   const app = express();
