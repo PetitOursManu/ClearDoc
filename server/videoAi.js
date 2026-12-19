@@ -8,9 +8,15 @@
  */
 import { PROVIDERS, AgentError, callModel, cleanBaseUrl, isWebModel } from './agent.js';
 import { wordsFromAlignment } from '../services/videoStudio.js';
+import { audioSeconds } from '../services/audioDuration.js';
+import { FAL_MODELS, falInput, falWords, isFalModel, readFalModel } from './falVoice.js';
 
 const SETTINGS_KEY = 'VIDEO_AI';
 const CATALOG_TTL = 60 * 60 * 1000;
+/** Fiches publiques des modèles de Fal (l'adresse des appels est celle du service). */
+const FAL_CATALOG = 'https://api.fal.ai/v1/models';
+/** Fiches complètes rendues au plus par demande. */
+const FAL_PAGE = 10;
 
 export class VideoAiError extends Error {
   constructor(message, status = 400) {
@@ -24,7 +30,10 @@ export const TEXT_PROVIDERS = PROVIDERS;
 
 const OPENAI_VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'fable', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
 
-/** Services de voix. `timed` : donne l'instant de chaque mot (sous-titres exacts). */
+/**
+ * Services de voix. `timed` : donne l'instant de chaque mot (sous-titres exacts).
+ * `voiceOfModel` : la voix par défaut n'existe que pour le modèle par défaut.
+ */
 export const VOICE_PROVIDERS = {
   elevenlabs: {
     label: 'ElevenLabs', baseUrl: 'https://api.elevenlabs.io/v1', timed: true,
@@ -34,6 +43,10 @@ export const VOICE_PROVIDERS = {
   openrouter: {
     label: 'OpenRouter (Voxtral, Gemini, ElevenLabs…)', baseUrl: 'https://openrouter.ai/api/v1',
     model: 'mistralai/voxtral-mini-tts-3-0', voice: 'fr_marie_neutral',
+  },
+  fal: {
+    label: 'Fal.ai (Inworld, ElevenLabs, Gemini, MiniMax…)', baseUrl: 'https://fal.run',
+    model: 'fal-ai/inworld-tts', voice: 'Hélène (fr)', voiceOfModel: true,
   },
   mistral: { label: 'Mistral AI (Voxtral)', baseUrl: 'https://api.mistral.ai/v1', model: 'voxtral-mini-tts-2603', voice: '', models: ['voxtral-mini-tts-2603'] },
   openai: { label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini-tts', voice: 'marin', models: ['gpt-4o-mini-tts', 'tts-1', 'tts-1-hd'] },
@@ -77,14 +90,15 @@ function resolve(getSetting, kind, provider, stored = readStored(getSetting)) {
   const own = stored[kind]?.options?.[provider] || {};
   const names = settingNames(getSetting, kind, provider);
   const value = (field) => clean((names[field] && getSetting(names[field])) || own[field] || '', field === 'baseUrl' ? 300 : 160);
+  const model = value('model') || p.model;
   return {
     provider,
     key: getSetting(names.key) || '',
     keyName: names.key,
     noKey: Boolean(p.noKey),
-    model: value('model') || p.model,
+    model,
     baseUrl: OWN_ADDRESS.includes(provider) ? trimUrl(value('baseUrl') || p.baseUrl) : p.baseUrl,
-    ...(kind === 'voice' ? { voice: value('voice') || p.voice } : {}),
+    ...(kind === 'voice' ? { voice: value('voice') || (p.voiceOfModel && model !== p.model ? '' : p.voice) } : {}),
   };
 }
 
@@ -163,17 +177,20 @@ async function refuse(res, label) {
   let detail = raw;
   try {
     const j = JSON.parse(raw);
-    detail = j?.error?.message || j?.detail?.message || j?.message || j?.detail || j?.error || raw;
+    // Fal : une liste d'erreurs, chacune avec le champ en cause.
+    if (Array.isArray(j?.detail)) detail = j.detail.map((d) => [d?.loc?.at(-1), d?.msg].filter(Boolean).join(' : ')).join(' ; ') || raw;
+    else detail = j?.error?.message || j?.detail?.message || j?.message || j?.detail || j?.error || raw;
   } catch { /* texte brut */ }
-  return new VideoAiError(`${label} a refusé (${res.status}) : ${(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 300)}`, 502);
+  return new VideoAiError(`${label} a refusé (${res.status}) : ${(typeof detail === 'string' ? detail : JSON.stringify(detail)).slice(0, 300)}${res.status === 401 ? ' (vérifiez la clé)' : ''}`, 502);
 }
 
 /**
  * @param {object} o
  * @param {(key: string) => string | null} o.getSetting
  * @param {typeof fetch} [o.fetchImpl]
+ * @param {number} [o.retryDelay]  attente avant le nouvel essai demandé par Fal (ms)
  */
-export function createVideoAi({ getSetting, fetchImpl = fetch, now = Date.now }) {
+export function createVideoAi({ getSetting, fetchImpl = fetch, now = Date.now, retryDelay = 2000 }) {
   let catalog = null;
 
   async function call(url, options, label, timeoutMs = 90000) {
@@ -272,10 +289,75 @@ export function createVideoAi({ getSetting, fetchImpl = fetch, now = Date.now })
     return { audio: Buffer.from(await res.arrayBuffer()), words: null };
   }
 
+  const falModels = new Map();
+
+  /** Fiches de ces modèles de Fal (publiques, gardées une heure) ; un modèle inconnu est absent. */
+  async function readFalModels(ids) {
+    const fresh = (id) => falModels.has(id) && now() - falModels.get(id).at < CATALOG_TTL;
+    const read = async (list) => {
+      const query = list.map((id) => `endpoint_id=${encodeURIComponent(id)}`).join('&');
+      const res = await call(`${FAL_CATALOG}?${query}&expand=openapi-3.0`, {}, 'Fal.ai', 20000);
+      if (res.status === 404) return false;
+      if (!res.ok) throw await refuse(res, 'Fal.ai');
+      for (const entry of (await res.json())?.models || []) falModels.set(entry.endpoint_id, { at: now(), model: readFalModel(entry) });
+      return true;
+    };
+    const wanted = ids.filter((id) => !fresh(id));
+    const groups = [];
+    for (let i = 0; i < wanted.length; i += FAL_PAGE) groups.push(wanted.slice(i, i + FAL_PAGE));
+    await Promise.all(groups.map(async (group) => {
+      // Un seul modèle retiré par Fal fait refuser toute la demande : on les relit alors un par un.
+      if (!(await read(group)) && group.length > 1) await Promise.all(group.map((id) => read([id])));
+    }));
+    return ids.map((id) => falModels.get(id)?.model).filter(Boolean);
+  }
+
+  /** Fal.ai : le modèle rend l'adresse d'un fichier, à télécharger ensuite. */
+  async function falSpeech(c, text) {
+    if (!isFalModel(c.model)) throw new VideoAiError('Modèle de Fal.ai invalide : attendu « éditeur/modèle », par exemple fal-ai/inworld-tts');
+    const [model] = await readFalModels([c.model]);
+    if (!model) throw new VideoAiError(`Fal.ai n’a pas de modèle de voix « ${c.model} »`);
+    const { body, missing, maxLength } = falInput(model, { text, voice: c.voice || model.defaultVoice });
+    if (missing.length) throw new VideoAiError(`Le modèle ${model.label} ne lit pas un simple texte (il demande aussi : ${missing.join(', ')}). Choisissez-en un autre.`);
+    if (text.length > maxLength) throw new VideoAiError(`Le modèle ${model.label} lit ${maxLength} caractères au plus à la fois : raccourcissez la scène ou choisissez un autre modèle`);
+    const send = () => call(`${c.baseUrl}/${c.model}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Key ${c.key}`,
+        // Ni le texte ni le son ne restent chez Fal : l'explication peut être réservée à une structure.
+        'X-Fal-Store-IO': '0',
+        'X-Fal-Object-Lifecycle-Preference': '{"expiration_duration_seconds":3600}',
+      },
+      body: JSON.stringify(body),
+    }, 'Fal.ai');
+    let res = await send();
+    // Fal signale lui-même une panne passagère (serveur qui démarre, trop de demandes) : un seul nouvel essai.
+    if (!res.ok && res.headers?.get?.('x-fal-needs-retry') === '1') {
+      await new Promise((r) => setTimeout(r, retryDelay));
+      res = await send();
+    }
+    if (!res.ok) throw await refuse(res, 'Fal.ai');
+    const data = await res.json().catch(() => null);
+    const url = String(data?.audio?.url || '');
+    let audio;
+    if (/^data:audio\/[^,]*;base64,/.test(url)) audio = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64');
+    else {
+      if (!/^https:\/\//.test(url)) throw new VideoAiError('Fal.ai n’a pas renvoyé de son', 502);
+      // Sans la clé : le fichier est sur un autre serveur.
+      const file = await call(url, {}, 'Fal.ai');
+      if (!file.ok) throw await refuse(file, 'Fal.ai');
+      audio = Buffer.from(await file.arrayBuffer());
+    }
+    if (audio.length && !audioSeconds(audio)) throw new VideoAiError(`Le modèle ${model.label} a renvoyé un son dans un format non géré (MP3 ou WAV attendu)`, 502);
+    return { audio, words: falWords(data.timestamps) };
+  }
+
   /** Voix d'un texte : { audio, words } ; `words` est null si le service ne donne pas les instants. */
   async function speak(text) {
     const c = config('voice');
-    const out = await (c.provider === 'elevenlabs' ? elevenLabs(c, text) : openAiSpeech(c, text));
+    const speech = { elevenlabs: elevenLabs, fal: falSpeech }[c.provider] || openAiSpeech;
+    const out = await speech(c, text);
     if (!out.audio.length) throw new VideoAiError(`${VOICE_PROVIDERS[c.provider].label} a renvoyé un son vide`, 502);
     return out;
   }
@@ -307,6 +389,12 @@ export function createVideoAi({ getSetting, fetchImpl = fetch, now = Date.now })
         id: m.id, label: m.label, voices: frenchFirst(m.voices.map((v) => ({ id: v, label: v, french: isFrench(v) }))),
       }));
       return { models: models.sort((a, b) => Number(b.voices[0]?.french || false) - Number(a.voices[0]?.french || false)) };
+    }
+    if (provider === 'fal') {
+      // Un modèle choisi à la main est proposé aussi, avec ses voix.
+      const own = resolve(getSetting, 'voice', 'fal').model;
+      const ids = [...new Set([...FAL_MODELS, ...(isFalModel(own) ? [own] : [])])];
+      return { models: (await readFalModels(ids)).filter((m) => m.active || m.id === own).map((m) => ({ id: m.id, label: m.label, voices: frenchFirst(m.voices) })) };
     }
     const withVoices = (voices) => ({ models: (p.models || []).map((id) => ({ id, label: id, voices })) });
     if (provider === 'openai') return withVoices(OPENAI_VOICES.map((id) => ({ id, label: id, french: false })));

@@ -12,6 +12,7 @@ import express from 'express';
 import Database from 'better-sqlite3';
 import { createVideoAi, describeVideoAi, saveVideoAi, VideoAiError } from '../server/videoAi.js';
 import { createVideoAiRouter } from '../server/routes/videoAi.js';
+import { FAL_MODELS, falWords } from '../server/falVoice.js';
 import { audioSeconds } from '../services/audioDuration.js';
 import { audioExtension, generateAudio, normalizeClassicScenes, parseModelJson, writeVideoScript } from '../services/videoGenerator.js';
 import { generateTimedAudio, FPS } from '../services/videoStudio.js';
@@ -150,6 +151,119 @@ describe('appels', () => {
     const [classic] = await generateAudio({ scenes, slug: 'c', audioDir: dir, speak: async () => ({ audio: wav(2), words: null }) });
     assert.deepEqual([classic.filename, classic.frames], ['c_scene1.wav', 2 * 30 + 30]);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('voix de Fal.ai', () => {
+  /** Fiche d'un modèle comme la publie Fal : OpenAPI, champs derrière des « $ref ». */
+  const sheet = (id, properties, required = []) => ({
+    endpoint_id: id, metadata: { display_name: `Modèle ${id.split('/').at(-1)}`, status: 'active' },
+    openapi: {
+      paths: {
+        [`/${id}/requests/{request_id}/status`]: { get: {} },
+        [`/${id}`]: { post: { requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Input' } } } } } },
+      },
+      components: { schemas: { Input: { type: 'object', properties, required }, VoiceSetting: { type: 'object', properties: { voice_id: { type: 'string', default: 'Wise_Woman', examples: ['Wise_Woman', 'Calm_Woman'] }, speed: { type: 'number' } } } } },
+    },
+  });
+  const text = { type: 'string' };
+  const eleven = { text, voice: { type: 'string', default: 'Rachel', examples: ['Aria', 'Rachel'] }, language_code: { anyOf: [{ type: 'string' }, { type: 'null' }] }, timestamps: { type: 'boolean', default: false } };
+  const SHEETS = [
+    sheet('fal-ai/inworld-tts', { text: { ...text, maxLength: 2000 }, voice: { type: 'string', enum: ['Craig (en)', 'Alain (fr)', 'Hélène (fr)'], default: 'Craig (en)' } }, ['text']),
+    sheet('fal-ai/kokoro/french', { prompt: text, voice: { const: 'ff_siwis', type: 'string' } }, ['prompt', 'voice']),
+    sheet('elevenlabs/tts/eleven-v4', eleven, ['text']),
+    sheet('fal-ai/elevenlabs/tts/multilingual-v2', eleven, ['text']),
+    sheet('fal-ai/minimax/speech-2.8-hd', { prompt: text, voice_setting: { $ref: '#/components/schemas/VoiceSetting' }, output_format: { type: 'string', enum: ['url', 'hex'], default: 'hex' }, language_boost: { anyOf: [{ type: 'string', enum: ['English', 'French'] }, { type: 'null' }] } }, ['prompt']),
+    sheet('fal-ai/minimax/voice-clone', { text, audio_url: text }, ['audio_url']),
+  ];
+  /** Catalogue : au plus dix fiches, et tout est refusé si un seul modèle manque (comme le vrai). */
+  const catalog = ({ url }) => {
+    const ids = new URL(url).searchParams.getAll('endpoint_id');
+    const models = ids.map((id) => SHEETS.find((s) => s.endpoint_id === id));
+    if (ids.length > 10) return answer({ error: { message: 'limit' } }, { status: 400 });
+    return models.every(Boolean) ? answer({ models }) : answer({ error: { message: 'Endpoint(s) not found' } }, { status: 404 });
+  };
+  const SOUND = 'https://v3b.fal.media/files/b/1/son.wav';
+  const setup = (voice, routes = {}) => {
+    const s = store();
+    saveVideoAi({ voice: { provider: 'fal', key: 'id:secret', ...voice } }, s);
+    const fake = fakeFetch({ 'api.fal.ai': catalog, 'fal.media': () => answer(wav(1), { type: 'audio/wav' }), 'fal.run': () => answer({ audio: { url: SOUND } }), ...routes });
+    return { s, ...fake, ai: createVideoAi({ getSetting: s.getSetting, fetchImpl: fake.fetchImpl, retryDelay: 1 }) };
+  };
+
+  test('modèles et voix lus chez Fal, sans la clé ; un modèle retiré ne casse pas la liste', async () => {
+    const { ai, calls } = setup({});
+    const { models } = await ai.listVoices('fal');
+    assert.ok(FAL_MODELS.length > SHEETS.length, 'des modèles de la liste manquent au catalogue');
+    assert.deepEqual(models.map((m) => m.id), ['fal-ai/inworld-tts', 'fal-ai/kokoro/french', 'elevenlabs/tts/eleven-v4', 'fal-ai/elevenlabs/tts/multilingual-v2', 'fal-ai/minimax/speech-2.8-hd']);
+    assert.deepEqual(models[0].voices.map((v) => [v.id, v.french]), [['Alain (fr)', true], ['Hélène (fr)', true], ['Craig (en)', false]]);
+    assert.deepEqual(models[1].voices, [{ id: 'ff_siwis', label: 'ff_siwis', french: true }]);
+    assert.deepEqual(models[4].voices.map((v) => v.id), ['Wise_Woman', 'Calm_Woman']);
+    assert.ok(calls.every((c) => !c.headers?.Authorization));
+  });
+
+  test('voix par défaut : la clé va à Fal seulement, rien n’y est gardé, le son est téléchargé', async () => {
+    const { ai, calls } = setup({});
+    const out = await ai.speak('Le net à payer');
+    assert.equal(out.audio.equals(wav(1)), true);
+    assert.equal(out.words, null);
+    const [sent, file] = [calls.find((c) => c.url.startsWith('https://fal.run/')), calls.at(-1)];
+    assert.equal(sent.url, 'https://fal.run/fal-ai/inworld-tts');
+    assert.deepEqual(sent.body, { text: 'Le net à payer', voice: 'Hélène (fr)' });
+    assert.equal(sent.headers.Authorization, 'Key id:secret');
+    assert.equal(sent.headers['X-Fal-Store-IO'], '0');
+    assert.equal(file.url, SOUND);
+    assert.equal(file.headers, undefined, 'la clé n’est pas donnée au serveur de fichiers');
+  });
+
+  test('chaque modèle reçoit ses propres champs, en français', async () => {
+    const bodyOf = async (voice) => { const t = setup(voice); await t.ai.speak('Bonjour'); return t.calls.find((c) => c.url.startsWith('https://fal.run/')).body; };
+    assert.deepEqual(await bodyOf({ model: 'fal-ai/kokoro/french' }), { prompt: 'Bonjour', voice: 'ff_siwis' });
+    assert.deepEqual(await bodyOf({ model: 'fal-ai/minimax/speech-2.8-hd', voice: 'Calm_Woman' }), { prompt: 'Bonjour', voice_setting: { voice_id: 'Calm_Woman' }, language_boost: 'French', output_format: 'url' });
+    assert.deepEqual(await bodyOf({ model: 'elevenlabs/tts/eleven-v4', voice: 'mon-id' }), { text: 'Bonjour', voice: 'mon-id', language_code: 'fr', timestamps: true });
+    assert.deepEqual(await bodyOf({ model: 'fal-ai/elevenlabs/tts/multilingual-v2' }), { text: 'Bonjour', voice: 'Rachel', timestamps: true });
+  });
+
+  test('changer de modèle : la voix du modèle par défaut n’est pas reprise', () => {
+    const { s } = setup({ model: 'fal-ai/kokoro/french' });
+    const { fal } = describeVideoAi(s.getSetting, {}).voice.providers;
+    assert.deepEqual([fal.voice, fal.defaultVoice, fal.ready], ['', 'Hélène (fr)', true]);
+    assert.equal(saveVideoAi({ voice: { provider: 'fal', model: '' } }, s).voice.providers.fal.voice, 'Hélène (fr)');
+  });
+
+  test('instants des mots : par morceaux, par mots, ou rien au moindre doute', async () => {
+    const part = (chars, at) => ({ characters: [...chars], character_start_times_seconds: [...chars].map((_, i) => at + i / 10), character_end_times_seconds: [...chars].map((_, i) => at + (i + 1) / 10) });
+    const { ai } = setup({ model: 'elevenlabs/tts/eleven-v4' }, { 'fal.run': () => answer({ audio: { url: SOUND }, timestamps: [part('Le n', 0), part('et', 0.4)] }) });
+    assert.deepEqual((await ai.speak('Le net')).words.map((w) => w.text), ['Le', 'net'], 'mot coupé entre deux morceaux');
+    assert.deepEqual(falWords([{ word: 'Le', start: 0, end: 0.2 }, { word: 'net', start: 0.2, end: 0.6 }]).map((w) => w.text), ['Le', 'net']);
+    for (const bad of [null, [], [{ x: 1 }], 'texte', [part('Le n', 1), part('et', 0)], [{ word: 'Le', start: '0', end: 1 }]]) assert.equal(falWords(bad), null);
+  });
+
+  test('panne passagère : un seul nouvel essai ; refus lisible avec le champ en cause', async () => {
+    const busy = () => new Response('{"detail":"Runner unavailable"}', { status: 503, headers: { 'x-fal-needs-retry': '1' } });
+    let n = 0;
+    const once = setup({}, { 'fal.run': () => (n++ ? answer({ audio: { url: SOUND } }) : busy()) });
+    assert.equal((await once.ai.speak('x')).audio.length > 0, true);
+    const always = setup({}, { 'fal.run': busy });
+    await assert.rejects(always.ai.speak('x'), /Fal\.ai a refusé \(503\) : Runner unavailable/);
+    assert.equal(always.calls.filter((c) => c.url.startsWith('https://fal.run/')).length, 2);
+    const invalid = setup({ voice: 'Inconnue' }, { 'fal.run': () => answer({ detail: [{ loc: ['body', 'voice'], msg: 'Input should be a valid voice', type: 'enum' }] }, { status: 422 }) });
+    await assert.rejects(invalid.ai.speak('x'), /\(422\) : voice : Input should be a valid voice/);
+    assert.equal(invalid.calls.filter((c) => c.url.startsWith('https://fal.run/')).length, 1);
+  });
+
+  test('modèle inutilisable ou son illisible : message clair, sans rien dépenser quand c’est possible', async () => {
+    const speak = async (voice, said = 'x', routes = {}) => { const t = setup(voice, routes); try { await t.ai.speak(said); return 'ok'; } catch (err) { assert.ok(err instanceof VideoAiError); return [err.message, t.calls.some((c) => c.url.startsWith('https://fal.run/'))]; } };
+    for (const [voice, said, expected] of [
+      [{ model: '../../autre' }, 'x', /invalide/], [{ model: 'fal-ai/absent' }, 'x', /n’a pas de modèle de voix/],
+      [{ model: 'fal-ai/minimax/voice-clone' }, 'x', /demande aussi : audio_url/], [{}, 'a'.repeat(2001), /2000 caractères au plus/],
+    ]) {
+      const [message, paid] = await speak(voice, said);
+      assert.match(message, expected);
+      assert.equal(paid, false);
+    }
+    assert.match((await speak({}, 'x', { 'fal.media': () => answer(Buffer.from('OggS'.repeat(50)), { type: 'audio/ogg' }) }))[0], /format non géré/);
+    assert.match((await speak({}, 'x', { 'fal.run': () => answer({ audio: { url: 'http://interne/son.wav' } }) }))[0], /pas renvoyé de son/);
   });
 });
 
