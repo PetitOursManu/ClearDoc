@@ -10,7 +10,7 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 import { LanguageToggle } from '@/components/LanguageToggle';
 import { SiteFooter } from '@/components/SiteFooter';
 import { UnlockDialog } from '@/components/StructurePicker';
-import { Cleary } from '@/components/Cleary';
+import { ClearDocLogo } from '@/components/ClearDocLogo';
 import { AgentWidget } from '@/components/AgentWidget';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
@@ -157,8 +157,8 @@ export function SiteLayout({ children, wide = false }: { children: ReactNode; wi
           >
             <Menu className="h-6 w-6" />
           </button>
-          <NavLink to="/" className="flex items-center gap-2 sm:gap-3 min-w-0 rounded-2xl focus:outline-none focus-visible:ring-4 focus-visible:ring-coral/40">
-            <span className="h-10 w-10 sm:h-12 sm:w-12 shrink-0 rounded-2xl bg-peach grid place-items-center"><Cleary className="h-8 w-7 sm:h-9 sm:w-8" /></span>
+          <NavLink to="/" aria-label="ClearDoc, accueil" className="flex items-center gap-2 sm:gap-3 min-w-0 rounded-2xl focus:outline-none focus-visible:ring-4 focus-visible:ring-coral/40">
+            <ClearDocLogo className="h-10 w-10 sm:h-12 sm:w-12" />
             <span className="min-w-0 hidden xs:block">
               <span className="block font-display text-xl sm:text-2xl font-semibold leading-none">ClearDoc</span>
               <span className="hidden sm:block text-sm text-muted-foreground truncate">{settings.siteSubtitle || t('header.subtitle')}</span>
@@ -186,7 +186,7 @@ export function SiteLayout({ children, wide = false }: { children: ReactNode; wi
 
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
         <SheetContent side="left" className="w-[85vw] max-w-xs flex flex-col gap-6 bg-background">
-          <SheetTitle className="font-display text-2xl flex items-center gap-2"><Cleary className="h-9 w-8" />ClearDoc</SheetTitle>
+          <SheetTitle className="font-display text-2xl flex items-center gap-3"><ClearDocLogo className="h-10 w-10" />ClearDoc</SheetTitle>
           <nav aria-label="Menu principal" className="flex flex-col gap-1">
             {links.map(l => (
               <NavLink key={l.to} to={l.to} end={l.end} className={linkClass} onClick={() => setMenuOpen(false)}>{l.label}</NavLink>
