@@ -1,82 +1,71 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { PayslipItem } from '@/types/payslip';
-import { getDataWithFallback } from '@/config/apiConfig';
+import { getDataWithFallback, getAdminDocuments } from '@/config/apiConfig';
 import { fallbackPayslipItems } from '@/data/fallbackData';
 import { requestCache } from '@/services/requestCache';
+
+interface UsePayslipDataOptions {
+  /** Structure choisie par le visiteur : ses explications s'ajoutent aux communes. */
+  structureId?: string | null;
+  /** Vue admin : tout ce que le compte gère, avec `editable` sur chaque explication. */
+  adminView?: boolean;
+  /** Changer cette valeur recharge les données (structure ouverte avec son code…). */
+  version?: number;
+  /** Attendre (ex. : session admin en cours de vérification). */
+  enabled?: boolean;
+}
 
 interface UsePayslipDataReturn {
   data: PayslipItem[];
   loading: boolean;
   error: string | null;
+  /** La structure choisie est protégée et pas encore ouverte. */
+  locked: boolean;
   refetch: () => Promise<void>;
 }
 
-export function usePayslipData(): UsePayslipDataReturn {
+/** Extrait le tableau d'explications de la réponse du serveur (ou des données de secours). */
+function itemsOf(result: unknown): PayslipItem[] {
+  if (Array.isArray(result)) return result;
+  const r = result as { items?: unknown; data?: unknown } | null;
+  if (Array.isArray(r?.items)) return r.items as PayslipItem[];
+  if (Array.isArray(r?.data)) return r.data as PayslipItem[];
+  throw new Error('Format de données non reconnu');
+}
+
+export function usePayslipData(options: UsePayslipDataOptions = {}): UsePayslipDataReturn {
+  const { structureId = null, adminView = false, version = 0, enabled = true } = options;
   const [data, setData] = useState<PayslipItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     setLoading(true);
     setError(null);
-    
     try {
-      // Utiliser le cache pour éviter les requêtes multiples
-      const result = await requestCache.fetch(
-        'payslip-data',
-        () => getDataWithFallback(fallbackPayslipItems)
-      );
-      
-      // Vérifier si on utilise les données de fallback
-      const isUsingFallback = !result._fromServer;
-      
-      // Vérifier si le résultat est un tableau
-      if (Array.isArray(result)) {
-        setData(result);
-      } else if (result && typeof result === 'object') {
-        // Si c'est un objet avec une propriété contenant le tableau
-        if (result.items && Array.isArray(result.items)) {
-          setData(result.items);
-        } else if (result.data && Array.isArray(result.data)) {
-          setData(result.data);
-        } else if (result.payslipItems && Array.isArray(result.payslipItems)) {
-          setData(result.payslipItems);
-        } else {
-          // Essayer de convertir l'objet en tableau
-          const values = Object.values(result);
-          if (values.length > 0 && Array.isArray(values[0])) {
-            setData(values[0] as PayslipItem[]);
-          } else {
-            throw new Error('Format de données non reconnu');
-          }
-        }
-      } else {
-        throw new Error('Aucune donnée reçue');
-      }
-      
-      // Si on utilise le fallback, définir une erreur
-      if (isUsingFallback) {
-        setError('Connexion au serveur impossible');
-      }
+      const result = adminView
+        ? await getAdminDocuments()
+        : await requestCache.fetch(
+          `payslip-data:${structureId ?? ''}:${version}`,
+          () => getDataWithFallback(fallbackPayslipItems, structureId),
+        );
+      const meta = result as { locked?: boolean; _fromServer?: boolean } | null;
+      setData(itemsOf(result));
+      setLocked(Boolean(meta?.locked));
+      if (!adminView && !meta?._fromServer) setError('Connexion au serveur impossible');
     } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : 'Erreur inconnue';
-      setError(errorMessage);
-
-      // Utiliser les données de fallback en cas d'erreur
+      setError(err instanceof Error ? err.message : 'Erreur inconnue');
       setData(fallbackPayslipItems);
+      setLocked(false);
     } finally {
       setLoading(false);
     }
-  };
+  }, [structureId, adminView, version]);
 
   useEffect(() => {
-    fetchData();
-  }, []);
+    if (enabled) fetchData();
+  }, [enabled, fetchData]);
 
-  return {
-    data,
-    loading,
-    error,
-    refetch: fetchData
-  };
+  return { data, loading, error, locked, refetch: fetchData };
 }

@@ -1,3 +1,5 @@
+import type { PayslipItem } from '@/types/payslip';
+
 export const API_CONFIG = {
   baseUrl: import.meta.env.VITE_API_URL || '',
   timeout: parseInt(import.meta.env.VITE_API_TIMEOUT || '10000'),
@@ -47,7 +49,12 @@ async function fetchFromAPI(url: string, options: RequestInit = {}): Promise<any
       clearTimeout(timeoutId);
 
       if (!response.ok) {
-        throw new Error(`Erreur HTTP: ${response.status} ${response.statusText}`);
+        // Le serveur renvoie { error } (et { locked } pour une structure protégée).
+        const body: { error?: string; locked?: boolean } | null = await response.json().catch(() => null);
+        throw Object.assign(new Error(body?.error || `Erreur HTTP: ${response.status} ${response.statusText}`), {
+          status: response.status,
+          locked: Boolean(body?.locked),
+        });
       }
 
       return await response.json();
@@ -72,8 +79,17 @@ async function fetchFromAPI(url: string, options: RequestInit = {}): Promise<any
 // FONCTIONS D'API
 // ============================================
 
-export async function getData(): Promise<any> {
-  return fetchFromAPI(API_CONFIG.documentsUrl);
+/** Explications communes, plus celles de la structure choisie (si elle est ouverte au visiteur). */
+export async function getData(structureId?: string | null): Promise<any> {
+  const url = structureId
+    ? `${API_CONFIG.documentsUrl}?structure=${encodeURIComponent(structureId)}`
+    : API_CONFIG.documentsUrl;
+  return fetchFromAPI(url);
+}
+
+/** Vue admin : tout ce que le compte gère (`editable` sur chaque explication). */
+export async function getAdminDocuments(): Promise<{ items: PayslipItem[] }> {
+  return fetchForMutation(`${API_CONFIG.documentsUrl}?scope=admin`, { method: 'GET' });
 }
 
 export async function getCategories(): Promise<any> {
@@ -85,21 +101,21 @@ export async function getDescriptions(): Promise<any> {
 }
 
 export async function createDocument(doc: any): Promise<any> {
-  return fetchFromAPI(API_CONFIG.documentsUrl, {
+  return fetchForMutation(API_CONFIG.documentsUrl, {
     method: 'POST',
     body: JSON.stringify(doc)
   });
 }
 
 export async function updateDocument(id: string, doc: any): Promise<any> {
-  return fetchFromAPI(`${API_CONFIG.documentsUrl}/${id}`, {
+  return fetchForMutation(`${API_CONFIG.documentsUrl}/${id}`, {
     method: 'PUT',
     body: JSON.stringify(doc)
   });
 }
 
 export async function deleteDocument(id: string, _rev?: string): Promise<any> {
-  return fetchFromAPI(`${API_CONFIG.documentsUrl}/${id}`, {
+  return fetchForMutation(`${API_CONFIG.documentsUrl}/${id}`, {
     method: 'DELETE'
   });
 }
@@ -168,7 +184,7 @@ export async function getPayslipSettings(): Promise<any> {
 }
 
 export async function createPayslipZone(zone: {
-  document_id: string; x: number; y: number; width: number; height: number;
+  model_id?: string; document_id: string; x: number; y: number; width: number; height: number;
 }): Promise<any> {
   return fetchForMutation(API_CONFIG.payslipZonesUrl, {
     method: 'POST',
@@ -254,11 +270,12 @@ export async function uploadImage(file: File): Promise<{ imageUrl: string }> {
 // FONCTIONS AVEC CACHE ET FALLBACK
 // ============================================
 
-export async function getDataWithFallback(fallbackData?: any): Promise<any> {
+export async function getDataWithFallback(fallbackData?: any, structureId?: string | null): Promise<any> {
   try {
-    const data = await getData();
+    const data = await getData(structureId);
 
-    if (typeof window !== 'undefined' && window.localStorage) {
+    // Copie de secours locale : le contenu commun seulement (jamais celui d'une structure protégée).
+    if (!structureId && typeof window !== 'undefined' && window.localStorage) {
       try {
         localStorage.setItem('payslip_data_cache', JSON.stringify(data));
         localStorage.setItem('payslip_data_cache_time', Date.now().toString());
@@ -349,10 +366,10 @@ export async function getAllCompanyPdfs(): Promise<any> {
   return fetchForMutation(API_CONFIG.companyPdfsUrl, { method: 'GET' });
 }
 
-export async function createCompany(name: string): Promise<any> {
+export async function createCompany(name: string, fields: Record<string, unknown> = {}): Promise<any> {
   return fetchForMutation(API_CONFIG.companiesUrl, {
     method: 'POST',
-    body: JSON.stringify({ name })
+    body: JSON.stringify({ name, ...fields })
   });
 }
 
@@ -376,10 +393,11 @@ export async function getPdfFiles(companyId?: string): Promise<any> {
   return fetchFromAPI(url);
 }
 
-export async function uploadPdfFile(file: File, name: string): Promise<any> {
+export async function uploadPdfFile(file: File, name: string, structureId?: string | null): Promise<any> {
   const formData = new FormData();
   formData.append('pdf', file);
   formData.append('name', name);
+  if (structureId) formData.append('structureId', structureId);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 60000);
   try {
@@ -414,6 +432,155 @@ export async function assignPdfToCompany(companyId: string, pdfId: string): Prom
 
 export async function unassignPdfFromCompany(companyId: string, pdfId: string): Promise<any> {
   return fetchForMutation(`${API_CONFIG.companyPdfsUrl}/${companyId}/${pdfId}`, { method: 'DELETE' });
+}
+
+export async function renamePdfFile(id: string, name: string): Promise<{ id: string; name: string; filename: string }> {
+  return fetchForMutation(`${API_CONFIG.pdfFilesUrl}/${id}`, { method: 'PATCH', body: JSON.stringify({ name }) });
+}
+
+// ============================================
+// STRUCTURES (présentation, code d'accès)
+// ============================================
+
+export interface Structure {
+  id: string;
+  name: string;
+  description: string;
+  color: string | null;
+  logoUrl: string | null;
+  visibility: 'public' | 'code';
+  sortOrder: number;
+  /** Structure protégée que ce visiteur n'a pas encore ouverte. */
+  locked?: boolean;
+  /** Vue admin seulement. */
+  accessCode?: string;
+  content?: { documents: number; models: number; pdfs: number };
+}
+
+export type StructureFields = Partial<Pick<Structure, 'name' | 'description' | 'color' | 'logoUrl' | 'visibility' | 'accessCode' | 'sortOrder'>>;
+
+/** Structures que gère le compte connecté (toutes pour un compte admin), avec leur code. */
+export async function getAdminCompanies(): Promise<{ companies: Structure[] }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/companies`, { method: 'GET' });
+}
+
+export async function updateCompany(id: string, fields: StructureFields): Promise<Structure> {
+  return fetchForMutation(`${API_CONFIG.companiesUrl}/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+}
+
+/** Ouvre une structure protégée avec son code (cookie du navigateur, 30 jours). */
+export async function unlockCompany(id: string, code: string): Promise<{ ok: boolean }> {
+  return fetchForMutation(`${API_CONFIG.companiesUrl}/${id}/unlock`, { method: 'POST', body: JSON.stringify({ code }) });
+}
+
+// ============================================
+// FICHES DE PAIE INTERACTIVES (plusieurs par structure)
+// ============================================
+
+export interface PayslipZone {
+  id: string;
+  model_id: string;
+  document_id: string;
+  document_title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface PayslipModel {
+  id: string;
+  structureId: string | null;
+  name: string;
+  imageUrl: string | null;
+  sortOrder: number;
+  zones?: PayslipZone[];
+  /** Vue admin : le compte peut la modifier. */
+  editable?: boolean;
+}
+
+/** Fiches que voit un visiteur de cette structure (les siennes, sinon celles par défaut), avec leurs zones. */
+export async function getPayslipModels(structureId?: string | null): Promise<{ own: boolean; locked?: boolean; models: PayslipModel[] }> {
+  const url = `${API_CONFIG.baseUrl}/api/payslip-models${structureId ? `?structure=${encodeURIComponent(structureId)}` : ''}`;
+  return fetchFromAPI(url);
+}
+
+export async function getAdminPayslipModels(): Promise<{ models: PayslipModel[] }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/payslip-models`, { method: 'GET' });
+}
+
+export async function createPayslipModel(name: string, structureId: string | null): Promise<PayslipModel> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/payslip-models`, { method: 'POST', body: JSON.stringify({ name, structureId }) });
+}
+
+export async function updatePayslipModel(id: string, fields: { name?: string; sortOrder?: number }): Promise<PayslipModel> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/payslip-models/${id}`, { method: 'PATCH', body: JSON.stringify(fields) });
+}
+
+export async function deletePayslipModel(id: string): Promise<{ ok: boolean }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/payslip-models/${id}`, { method: 'DELETE' });
+}
+
+export async function uploadPayslipModelImage(id: string, file: File): Promise<PayslipModel> {
+  const formData = new FormData();
+  formData.append('image', file);
+  const response = await fetch(`${API_CONFIG.baseUrl}/api/payslip-models/${id}/image`, {
+    method: 'POST', body: formData, credentials: 'include',
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Erreur upload: ${response.status}`);
+  return data;
+}
+
+export async function getModelZones(modelId: string): Promise<{ zones: PayslipZone[] }> {
+  return fetchForMutation(`${API_CONFIG.payslipZonesUrl}?model=${encodeURIComponent(modelId)}`, { method: 'GET' });
+}
+
+// ============================================
+// COMPTES (comptes admin seulement)
+// ============================================
+
+export type AdminRole = 'admin' | 'structure_admin';
+
+export interface AdminAccount {
+  id: string;
+  username: string;
+  displayName: string | null;
+  email: string | null;
+  role: AdminRole;
+  active: boolean;
+  hasPassword: boolean;
+  kosmyLinked: boolean;
+  canGenerateVideos: boolean;
+  structureIds: string[];
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+const ACCOUNTS_URL = () => `${API_CONFIG.baseUrl}/api/admin/accounts`;
+
+export async function getAccounts(): Promise<{ accounts: AdminAccount[] }> {
+  return fetchForMutation(ACCOUNTS_URL(), { method: 'GET' });
+}
+
+export async function createAccount(body: {
+  username: string; password: string; role: AdminRole; structureIds: string[]; displayName?: string;
+}): Promise<{ account: AdminAccount }> {
+  return fetchForMutation(ACCOUNTS_URL(), { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function updateAccount(id: string, body: Partial<{
+  role: AdminRole; structureIds: string[]; active: boolean; displayName: string; canGenerateVideos: boolean;
+}>): Promise<{ account: AdminAccount }> {
+  return fetchForMutation(`${ACCOUNTS_URL()}/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+}
+
+export async function resetAccountPassword(id: string, password: string): Promise<{ ok: boolean }> {
+  return fetchForMutation(`${ACCOUNTS_URL()}/${id}/password`, { method: 'POST', body: JSON.stringify({ password }) });
+}
+
+export async function deleteAccount(id: string): Promise<{ ok: boolean }> {
+  return fetchForMutation(`${ACCOUNTS_URL()}/${id}`, { method: 'DELETE' });
 }
 
 // ============================================

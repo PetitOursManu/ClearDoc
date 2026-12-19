@@ -12,10 +12,16 @@ interface AuthState {
   canGenerateVideos: boolean;
   /** Un compte créé par Kosmy Board n'a pas de mot de passe. */
   hasPassword: boolean;
+  /** Structures gérées par un admin de structure (vide pour un compte admin : il gère tout). */
+  structureIds: string[];
   loading: boolean;
 }
 
 interface AuthContextType extends AuthState {
+  /** Compte `admin` : tous les droits. */
+  isFullAdmin: boolean;
+  /** Le compte peut-il modifier le contenu de cette structure (vide = commun) ? */
+  canManage: (structureId: string | null | undefined) => boolean;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -26,12 +32,13 @@ interface MeResponse {
   role?: AdminRole;
   canGenerateVideos?: boolean;
   hasPassword?: boolean;
+  structureIds?: string[];
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
 const SIGNED_OUT: AuthState = {
-  isAdmin: false, username: null, role: null, canGenerateVideos: false, hasPassword: false, loading: false,
+  isAdmin: false, username: null, role: null, canGenerateVideos: false, hasPassword: false, structureIds: [], loading: false,
 };
 
 const signedIn = (me: MeResponse): AuthState => ({
@@ -40,6 +47,7 @@ const signedIn = (me: MeResponse): AuthState => ({
   role: me.role ?? 'admin',
   canGenerateVideos: me.canGenerateVideos !== false,
   hasPassword: me.hasPassword !== false,
+  structureIds: Array.isArray(me.structureIds) ? me.structureIds : [],
   loading: false,
 });
 
@@ -97,8 +105,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState(SIGNED_OUT);
   };
 
+  const isFullAdmin = state.isAdmin && state.role === 'admin';
+  const canManage = (structureId: string | null | undefined) =>
+    isFullAdmin || (state.isAdmin && Boolean(structureId) && state.structureIds.includes(structureId as string));
+
   return (
-    <AuthContext.Provider value={{ ...state, login, logout }}>
+    <AuthContext.Provider value={{ ...state, isFullAdmin, canManage, login, logout }}>
       {children}
     </AuthContext.Provider>
   );

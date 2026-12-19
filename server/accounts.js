@@ -252,8 +252,11 @@ export async function checkPassword(db, username, password) {
  * Rôles et restrictions proposés à Kosmy Board
  * ============================================================ */
 
-/** Les rôles de ClearDoc : un seul, tout compte est administrateur. */
-export const ROLES = [{ value: 'admin', admin: true }];
+/**
+ * Les rôles de ClearDoc : `admin` (tous les droits) et `structure_admin` (le contenu
+ * de sa structure). Le second n'est proposé au Board que s'il existe des structures.
+ */
+export const ROLES = [{ value: 'admin', admin: true }, { value: 'structure_admin' }];
 export const DEFAULT_ROLE = 'admin';
 const ADMIN_ROLES = new Set(ROLES.filter((r) => r.admin).map((r) => r.value));
 
@@ -265,10 +268,39 @@ export const FIELDS = [
   { name: 'canGenerateVideos', type: 'checkbox', column: 'can_generate_videos', value: true },
 ];
 
+/** Structures existantes (id, nom), pour le choix proposé au Board. */
+function structureOptions(db) {
+  if (!db) return [];
+  const exists = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'companies'").get();
+  return exists ? db.prepare('SELECT id, name FROM companies ORDER BY name').all() : [];
+}
+
+/** Les rôles proposés au Board. */
+export function rolesFor(db) {
+  return structureOptions(db).length ? ROLES : ROLES.filter((r) => r.value !== ACCOUNT_ROLES.STRUCTURE_ADMIN);
+}
+
+/** Les restrictions proposées au Board, dont la structure d'un admin de structure. */
+export function fieldsFor(db) {
+  const options = structureOptions(db);
+  if (!options.length) return FIELDS;
+  return [...FIELDS, {
+    name: 'structure', type: 'select', value: options[0].id, roles: [ACCOUNT_ROLES.STRUCTURE_ADMIN],
+    options: options.map((c) => ({ value: c.id, label: c.name })),
+  }];
+}
+
 /** Les valeurs des restrictions d'un compte, au format du protocole. */
-export function accountValues(account) {
+export function accountValues(account, db = null) {
   const out = {};
-  for (const f of FIELDS) {
+  for (const f of fieldsFor(db)) {
+    if (f.name === 'structure') {
+      const first = account?.id
+        ? db.prepare('SELECT company_id FROM admin_structures WHERE admin_id = ? LIMIT 1').get(account.id)?.company_id
+        : null;
+      out.structure = f.options.some((o) => o.value === first) ? first : f.value;
+      continue;
+    }
     const v = account?.[f.column];
     out[f.name] = f.type === 'checkbox' ? (v === undefined || v === null ? f.value : v !== 0) : v ?? f.value;
   }
@@ -304,15 +336,18 @@ const cleanLocale = (v) => (typeof v === 'string' && v.length <= 35 && LOCALE.te
  * Valeurs reçues du Board, revérifiées une à une : un champ absent garde la
  * valeur actuelle (ou la valeur par défaut pour un nouveau compte).
  */
-export function cleanValues(raw, current) {
-  const out = accountValues(current);
+export function cleanValues(raw, current, db = null) {
+  const out = accountValues(current, db);
   if (raw === undefined || raw === null) return out;
   if (typeof raw !== 'object' || Array.isArray(raw)) throw new AccountError(422, 'invalid', 'values');
-  for (const f of FIELDS) {
+  for (const f of fieldsFor(db)) {
     if (!Object.hasOwn(raw, f.name)) continue;
     const v = raw[f.name];
     if (f.type === 'checkbox' && typeof v !== 'boolean') {
       throw new AccountError(422, 'invalid', 'checkbox', { field: f.name });
+    }
+    if (f.type === 'select' && !f.options.some((o) => o.value === v)) {
+      throw new AccountError(422, 'invalid', 'select', { field: f.name });
     }
     out[f.name] = v;
   }
@@ -356,7 +391,7 @@ function uniqueUsername(db, ...candidates) {
  */
 export function provisionBoardAccount(db, { issuer, sub, body, me = null, atLogin = false }) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AccountError(400, 'invalid_request', 'body');
-  if (typeof body.role !== 'string' || !ROLES.some((r) => r.value === body.role)) {
+  if (typeof body.role !== 'string' || !rolesFor(db).some((r) => r.value === body.role)) {
     throw new AccountError(422, 'invalid', 'role');
   }
   const name = cleanName(body.name);
@@ -383,7 +418,7 @@ export function provisionBoardAccount(db, { issuer, sub, body, me = null, atLogi
       }
     }
 
-    const values = cleanValues(body.values, account);
+    const values = cleanValues(body.values, account, db);
 
     if (!account) {
       const id = crypto.randomUUID();
@@ -408,6 +443,11 @@ export function provisionBoardAccount(db, { issuer, sub, body, me = null, atLogi
       params.push(f.type === 'checkbox' ? (values[f.name] ? 1 : 0) : values[f.name]);
     }
     db.prepare(`UPDATE admin_users SET ${sets.join(', ')} WHERE id = ?`).run(...params, account.id);
+    // Un admin de structure donné par le Board administre la structure choisie dans le Board.
+    if (body.role === ACCOUNT_ROLES.STRUCTURE_ADMIN && values.structure) {
+      db.prepare('DELETE FROM admin_structures WHERE admin_id = ?').run(account.id);
+      db.prepare('INSERT INTO admin_structures (admin_id, company_id) VALUES (?, ?)').run(account.id, values.structure);
+    }
     return { status, account: account.username, reactivated };
   })();
 }

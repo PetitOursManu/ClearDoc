@@ -16,6 +16,9 @@ import { createKosmyBoardUsersRouter } from './server/kosmyBoardUsers.js';
 import { migrateAccounts, canGenerateVideos, isFullAdmin } from './server/accounts.js';
 import { createAdminActions, AdminActionError } from './server/adminActions.js';
 import { createAuth } from './server/auth.js';
+import { migrateStructures, createStructureAccess } from './server/structures.js';
+import { createContentRouter, createUploadsGuard } from './server/routes/content.js';
+import { createAccountsRouter } from './server/routes/accounts.js';
 import {
   securityHeaders, trustProxySetting, allowedCorsOrigins, migrateSanitizeDescriptions,
   sanitizeRichHtml, sendServerError, GENERIC_SERVER_ERROR,
@@ -45,7 +48,8 @@ app.disable('x-powered-by');
 // INITIALISATION DES DOSSIERS ET DE LA BASE
 // ============================================
 
-const DATA_DIR = path.join(__dirname, 'data');
+// Dossier des données (base, fichiers envoyés, vidéos) : data/ par défaut, DATA_DIR pour un autre.
+const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, 'data');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const VIDEOS_DIR = path.join(DATA_DIR, 'videos');
 const AUDIO_DIR = path.join(DATA_DIR, 'audio');
@@ -155,6 +159,10 @@ migrateKosmyBoard(db);
 // sessions révocables et limitation des tentatives (migration idempotente)
 migrateAccounts(db);
 
+// Structures : présentation, code d'accès, admins de structure, contenu par structure,
+// fiches de paie multiples (l'ancienne fiche unique devient la fiche par défaut)
+migrateStructures(db);
+
 // Nettoyage unique du HTML des descriptions déjà enregistrées (original sauvegardé)
 const sanitizedCount = migrateSanitizeDescriptions(db);
 if (sanitizedCount > 0) {
@@ -237,6 +245,9 @@ function sendActionError(res, err) {
 const auth = createAuth({ db, jwtSecret: JWT_SECRET });
 const { requireAuth, requireFullAdmin, openAdminSession, readAdminSession } = auth;
 
+// Code d'accès des structures protégées (cookie du visiteur)
+const structureAccess = createStructureAccess({ db, jwtSecret: JWT_SECRET });
+
 // ============================================
 // ADMIN DANS KOSMY BOARD (API appelée par le serveur du Board)
 // ============================================
@@ -266,7 +277,9 @@ if (corsOrigins.length > 0) {
 app.use(express.json());
 app.use(cookieParser());
 
-// Servir les images uploadées
+// Servir les fichiers envoyés. Un PDF d'une structure protégée ne s'ouvre qu'avec
+// son code (ou pour un admin qui la gère).
+app.use('/uploads', createUploadsGuard({ db, sessions: auth.sessions, access: structureAccess }));
 app.use('/uploads', express.static(UPLOADS_DIR));
 
 // Servir les vidéos générées (volume persistant Coolify).
@@ -361,54 +374,34 @@ app.use(createKosmyBoardRouter({
 }));
 
 // ============================================
-// ROUTES - DOCUMENTS (lecture publique, écriture protégée)
+// ROUTES - CONTENU : explications, structures, fiches de paie, documents PDF
+// (droits par structure : server/routes/content.js)
 // ============================================
 
-app.get('/api/documents', (_req, res) => {
-  try {
-    res.json({ _fromServer: true, items: adminActions.listDocuments() });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.get('/api/documents/:id', (req, res) => {
-  try {
-    res.json({ _fromServer: true, ...adminActions.getDocument(req.params.id) });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.post('/api/documents', requireFullAdmin, (req, res) => {
-  try {
-    res.status(201).json({ _fromServer: true, ...adminActions.createDocument(req.body) });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.put('/api/documents/:id', requireFullAdmin, (req, res) => {
-  try {
-    res.json({ _fromServer: true, ...adminActions.updateDocument(req.params.id, req.body) });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.delete('/api/documents/:id', requireFullAdmin, (req, res) => {
-  try {
-    res.json(adminActions.deleteDocument(req.params.id));
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
+app.use(createContentRouter({
+  db,
+  actions: adminActions,
+  sessions: auth.sessions,
+  access: structureAccess,
+  requireAuth,
+  requireFullAdmin,
+  imageUpload: upload,
+  pdfUpload,
+  uploadsDir: UPLOADS_DIR,
+  sendActionError,
+}));
 
 // ============================================
-// ROUTES - UPLOAD (protégé)
+// ROUTES - COMPTES (comptes admin seulement : server/routes/accounts.js)
 // ============================================
 
-app.post('/api/upload', requireFullAdmin, upload.single('image'), (req, res) => {
+app.use(createAccountsRouter({ db, requireFullAdmin, sessions: auth.sessions }));
+
+// ============================================
+// ROUTES - UPLOAD D'IMAGES (tout admin : descriptions, fiches de paie, logos)
+// ============================================
+
+app.post('/api/upload', requireAuth, upload.single('image'), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
     const imageUrl = `/uploads/${req.file.filename}`;
@@ -528,165 +521,6 @@ app.delete('/api/descriptions/:id', requireFullAdmin, (req, res) => {
     res.json({ ok: true, id: req.params.id });
   } catch (err) {
     sendServerError(res, err);
-  }
-});
-
-// ============================================
-// ROUTES - PAYSLIP ZONES (lecture publique, écriture protégée)
-// ============================================
-
-app.get('/api/payslip-zones', (_req, res) => {
-  try {
-    res.json({ _fromServer: true, zones: adminActions.listZones() });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.post('/api/payslip-zones', requireFullAdmin, (req, res) => {
-  try {
-    res.status(201).json({ _fromServer: true, ...adminActions.createZone(req.body) });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.put('/api/payslip-zones/:id', requireFullAdmin, (req, res) => {
-  try {
-    res.json({ _fromServer: true, ...adminActions.updateZone(req.params.id, req.body) });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.delete('/api/payslip-zones/:id', requireFullAdmin, (req, res) => {
-  try {
-    res.json(adminActions.deleteZone(req.params.id));
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-// ============================================
-// ROUTES - PAYSLIP SETTINGS
-// ============================================
-
-app.get('/api/payslip-settings', (_req, res) => {
-  try {
-    res.json({ _fromServer: true, model_image_path: adminActions.payslipModelImage() });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.post('/api/payslip-settings/image', requireFullAdmin, upload.single('image'), (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
-    const imageUrl = `/uploads/${req.file.filename}`;
-    db.prepare("INSERT OR REPLACE INTO payslip_settings (key, value) VALUES ('model_image_path', ?)").run(imageUrl);
-    res.json({ _fromServer: true, model_image_path: imageUrl });
-  } catch (err) {
-    sendServerError(res, err);
-  }
-});
-
-// ============================================
-// ROUTES - COMPANIES
-// ============================================
-
-app.get('/api/companies', (_req, res) => {
-  try {
-    res.json({ _fromServer: true, companies: adminActions.listCompanies() });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.post('/api/companies', requireFullAdmin, (req, res) => {
-  try {
-    res.status(201).json({ _fromServer: true, ...adminActions.createCompany(req.body.name) });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.patch('/api/companies/:id', requireFullAdmin, (req, res) => {
-  try {
-    res.json({ _fromServer: true, ...adminActions.renameCompany(req.params.id, req.body.name) });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.delete('/api/companies/:id', requireFullAdmin, (req, res) => {
-  try {
-    res.json(adminActions.deleteCompany(req.params.id));
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-// ============================================
-// ROUTES - PDF FILES
-// ============================================
-
-app.get('/api/pdf-files', (req, res) => {
-  try {
-    res.json({ _fromServer: true, pdfs: adminActions.listPdfFiles(req.query.company_id) });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.post('/api/pdf-files/upload', requireFullAdmin, pdfUpload.single('pdf'), (req, res) => {
-  try {
-    if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
-    const { name } = req.body;
-    const docName = name?.trim() || path.basename(req.file.originalname, '.pdf');
-    const id = uuidv4();
-    const filename = `/uploads/${req.file.filename}`;
-    db.prepare('INSERT INTO pdf_files (id, name, filename) VALUES (?, ?, ?)').run(id, docName, filename);
-    const created = db.prepare('SELECT * FROM pdf_files WHERE id = ?').get(id);
-    res.status(201).json({ _fromServer: true, ...created });
-  } catch (err) {
-    sendServerError(res, err);
-  }
-});
-
-app.delete('/api/pdf-files/:id', requireFullAdmin, (req, res) => {
-  try {
-    res.json(adminActions.deletePdfFile(req.params.id));
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-// ============================================
-// ROUTES - COMPANY-PDF ASSIGNMENTS
-// ============================================
-
-app.get('/api/company-pdfs', requireFullAdmin, (_req, res) => {
-  try {
-    res.json({ _fromServer: true, assignments: adminActions.listAssignments() });
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.post('/api/company-pdfs', requireFullAdmin, (req, res) => {
-  try {
-    const { company_id, pdf_id } = req.body;
-    res.status(201).json(adminActions.assignPdf(company_id, pdf_id));
-  } catch (err) {
-    sendActionError(res, err);
-  }
-});
-
-app.delete('/api/company-pdfs/:company_id/:pdf_id', requireFullAdmin, (req, res) => {
-  try {
-    res.json(adminActions.unassignPdf(req.params.company_id, req.params.pdf_id));
-  } catch (err) {
-    sendActionError(res, err);
   }
 });
 

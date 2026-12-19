@@ -59,6 +59,7 @@ APP_URL=                # Public address of this instance, e.g. https://cleardoc
 TRUST_PROXY=            # Proxies whose X-Forwarded-For is trusted. Empty = private and local
                         # addresses only (Traefik on Coolify, nginx on the same host). Can be a
                         # number of hops (1), true/false, or a list of addresses/subnets.
+DATA_DIR=               # Folder of the database, uploads and videos (default: data/)
 CORS_ORIGINS=           # Other origins allowed to call the API with the session cookie,
                         # comma-separated. Empty (default) = none: the site and API share one server.
 ```
@@ -127,6 +128,16 @@ Once logged in:
 - Category badges show **rename** (pencil) and **delete** (×) icons
 - A **New** button lets you create additional categories
 - The key icon opens **My account** (`/admin/compte`), where you change your password
+- The people icon opens **Admin accounts** (`/admin/comptes`, `admin` accounts only): create an account (`admin` or structure admin), choose the structures of a structure admin, disable an account, give it a new password, delete it
+
+### Two kinds of admin accounts
+
+| Role | What it manages |
+|---|---|
+| `admin` | Everything: shared explanations, categories, default payslips, the shared PDF library, structures, accounts, videos, settings, Kosmy Board |
+| `structure_admin` | Only the content of its structures: their own explanations, payslips and PDFs, and their settings (name, colour, logo, access code). Shared content is read-only for it |
+
+Every rule is checked by the server, whatever the interface.
 
 ---
 
@@ -196,7 +207,7 @@ A Board administrator can also choose **who has access** to ClearDoc, from the B
 | `PUT` | `/api/kosmy-board/users/{sub}` | Creates the account (no password: it signs in through the Board), or links an unlinked account with the same email, or updates it; reactivates it if disabled |
 | `DELETE` | `/api/kosmy-board/users/{sub}` | Disables the account: its sessions are closed, its data is kept |
 
-- **Role**: one, *Administrator* — every ClearDoc account administers ClearDoc.
+- **Roles**: *Administrator* (everything) and, once structures exist, *Structure admin* with a **Structure** choice (a select field shown for that role only): the account then manages that structure. Several structures per account are set in ClearDoc (**Admin accounts**).
 - **Restriction**: *Can generate videos* (default yes). Video generation uses the instance's AI and voice API credits; when it is off, the Video generator refuses to generate (the button is disabled).
 - **Disabled account**: refused everywhere — password form, sign-in with Kosmy Board, open sessions (checked on every request), admin in the Board. A new `PUT` (or a sign-in whose ID token carries `kosmy_board_access`) reactivates it; sessions opened before the deactivation stay closed.
 - **At sign-in**, when the ID token carries `kosmy_board_access` (`{ role, values }`), ClearDoc applies it like a `PUT` and creates the account if needed — never by matching the email. Without it, sign-in is unchanged.
@@ -219,32 +230,31 @@ Descriptions are stored as HTML in the database. They are rendered with full for
 
 ---
 
+## Structures
+
+A structure is a company or site of the group. Visitors pick theirs (the choice is remembered in the browser) and then see the shared content plus the structure's own content.
+
+- **Visibility**: a structure is public, or **reserved to its employees** with an access code. Its own explanations, payslips and PDFs only open with the code; shared content stays visible. A visitor who typed the code keeps access for 30 days in that browser (codes ignore case and surrounding spaces). Changing the code closes the access of everyone who had the old one. Wrong codes: 10 tries, then 15 minutes of waiting.
+- **Own content**: explanations, payslips and PDFs can belong to one structure. An explanation without structure is shared by all.
+- A structure that still has its own content cannot be deleted (nothing disappears by surprise).
+
 ## Interactive payslip
 
-ClearDoc includes an interactive payslip feature:
+- **`/fiche-de-paie`** — The visitor picks a structure, then a **type of payslip** with a button (for example "Executive", "Non-executive", "Apprentice"): everyone does not have the same payslip. Each payslip is an image with clickable zones; a zone opens its explanation.
+- A structure with its own payslips shows them; a structure without any shows the **default payslips**.
+- **`/admin/payslip-map`** — Create payslips (default ones for `admin` accounts, or for a structure), upload each image, draw zones (mouse or finger) and link each zone to a shared explanation or one of the same structure.
 
-- **`/fiche-de-paie`** — A payslip image with clickable zones. Hovering a zone shows the document title; clicking navigates directly to its explanation.
-- **`/admin/payslip-map`** — Admin page to set up the interactive payslip:
-  1. Upload a payslip image
-  2. Draw clickable zones by dragging over the image
-  3. Link each zone to a document from your library
-  4. Delete or edit zones at any time
-
-Zones are stored as percentages of the image dimensions, so they stay correctly positioned at any screen size.
+Zones are stored as percentages of the image dimensions, so they stay correctly positioned at any screen size. The former single payslip became the first default payslip.
 
 ---
 
 ## Structure documents
 
-ClearDoc supports sharing PDF documents organized by structure (e.g. companies within a group):
-
-- **`/documents`** — Public page where users select their structure from a dropdown and access the PDFs assigned to it.
-- **`/admin/pdf-manager`** — Admin page to manage everything:
-  - Create, rename and delete structures
-  - Upload PDF files (up to 20 MB each)
-  - Expand any PDF to assign or unassign it from one or more structures using checkboxes
-  - Use **Check all** / **Uncheck all** to assign a PDF to all structures at once
-  - The same PDF can be assigned to multiple structures
+- **`/documents`** — Public page where visitors pick their structure and open its PDFs (a reserved structure asks for its code; the PDF files themselves are protected too).
+- **`/admin/pdf-manager`** — Structures and documents:
+  - `admin` accounts create and delete structures; every admin sets up their structures (name, description, colour, logo, access code)
+  - Upload PDF files (up to 20 MB each) to the **shared library** (`admin` accounts) or **only for one structure**
+  - Expand a PDF to choose the structures that see it (a structure's own PDF only goes to that structure)
 
 ---
 
@@ -277,7 +287,8 @@ The `data/` folder (database + uploaded images) is listed in `.gitignore`. It wi
 - An unknown username and a wrong password get the same answer, in the same time
 - All login attempts (successful or not) are logged in the database with timestamp and IP
 - Accounts disabled from Kosmy Board lose their open sessions at once; an account created by Kosmy Board has no password and can only sign in through the Board
-- Roles: an `admin` account manages everything. Structure admins (coming next) will only manage their own structures; until then every write is reserved to `admin` accounts, and so are the admin and the users API in Kosmy Board
+- Roles: an `admin` account manages everything; a `structure_admin` only the content of its structures (checked by the server on every write). The admin and the users API in Kosmy Board are reserved to `admin` accounts
+- Reserved structures: their own content and PDF files only open with the structure's code (signed cookie, separate from the admin session, 30 days); 10 wrong codes per address, then 15 minutes
 - Rich text (descriptions) is cleaned on the server before it is saved: no scripts, event handlers, `javascript:` links, `<style>` blocks or styles that could cover the page (`position`, `z-index`, `url()`). Descriptions saved before this change are cleaned once at start-up; their original HTML is kept in the `documents_sanitize_backup` table
 - Security headers on every page: Content Security Policy (scripts from the site only), no framing by other sites, `nosniff`, referrer policy, HSTS over HTTPS
 - No cross-origin access to the API unless `CORS_ORIGINS` allows it
@@ -306,15 +317,15 @@ The `data/` folder (database + uploaded images) is listed in `.gitignore`. It wi
 | `GET` | `/api/kosmy-board/users` | Users managed by Kosmy Board: role, restriction, linked accounts (Board token) |
 | `PUT` / `DELETE` | `/api/kosmy-board/users/{sub}` | Users managed by Kosmy Board: create / update, or disable an account (Board token) |
 
-### Documents (public read, protected write)
+### Explanations (payslip lines)
 
-| Method | Route | Auth required |
-|---|---|---|
-| `GET` | `/api/documents` | No |
-| `GET` | `/api/documents/:id` | No |
-| `POST` | `/api/documents` | Yes |
-| `PUT` | `/api/documents/:id` | Yes |
-| `DELETE` | `/api/documents/:id` | Yes |
+| Method | Route | Auth required | Notes |
+|---|---|---|---|
+| `GET` | `/api/documents` | No | Shared explanations; `?structure=<id>` adds the structure's own (if public or unlocked, else `locked: true`); `?scope=admin` (signed in) lists everything the account manages with `editable` |
+| `GET` | `/api/documents/:id` | No | 403 `locked` for a reserved structure's explanation without its code |
+| `POST` | `/api/documents` | Yes | `structureId`: empty = shared (`admin` accounts), or one of the account's structures |
+| `PUT` | `/api/documents/:id` | Yes | Same rule, for the explanation and for a move |
+| `DELETE` | `/api/documents/:id` | Yes | Also deletes its payslip zones |
 
 ### Categories (public read, protected write)
 
@@ -346,24 +357,39 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 
 | Method | Route | Auth required | Notes |
 |---|---|---|---|
-| `GET` | `/api/payslip-settings` | No | Returns the current payslip image path |
-| `POST` | `/api/payslip-settings/image` | Yes | Upload payslip image (field: `image`) |
-| `GET` | `/api/payslip-zones` | No | Returns all zones with linked document title |
-| `POST` | `/api/payslip-zones` | Yes | Create a zone (`document_id`, `x`, `y`, `width`, `height` in %) |
-| `PUT` | `/api/payslip-zones/:id` | Yes | Update a zone |
-| `DELETE` | `/api/payslip-zones/:id` | Yes | Delete a zone |
+| `GET` | `/api/payslip-models` | No | Payslips seen by a visitor of `?structure=` (its own, else the defaults), with their zones |
+| `GET` | `/api/admin/payslip-models` | Yes | Payslips the account sees, with `editable` |
+| `POST` | `/api/payslip-models` | Yes | Create (`name`, `structureId`: empty = default, `admin` accounts) |
+| `PATCH` / `DELETE` | `/api/payslip-models/:id` | Yes | Rename / reorder, or delete with its zones |
+| `POST` | `/api/payslip-models/:id/image` | Yes | Upload the payslip image (field: `image`) |
+| `GET` | `/api/payslip-zones?model=<id>` | No | Zones of a payslip (without `model`: the first default payslip) |
+| `POST` | `/api/payslip-zones` | Yes | Create a zone (`model_id`, `document_id`, `x`, `y`, `width`, `height` in %) |
+| `PUT` / `DELETE` | `/api/payslip-zones/:id` | Yes | Update or delete a zone |
+| `GET` / `POST` | `/api/payslip-settings`, `/api/payslip-settings/image` | No / `admin` | Former single payslip: image of the first default payslip |
 
-### Structure documents
+### Structures and documents
 
 | Method | Route | Auth required | Notes |
 |---|---|---|---|
-| `GET` | `/api/companies` | No | List all structures |
-| `POST` | `/api/companies` | Yes | Create a structure |
-| `PATCH` | `/api/companies/:id` | Yes | Rename a structure |
-| `DELETE` | `/api/companies/:id` | Yes | Delete a structure and its assignments |
-| `GET` | `/api/pdf-files` | No | List all PDFs (or filter by `?company_id=`) |
-| `POST` | `/api/pdf-files/upload` | Yes | Upload a PDF (field: `pdf`, max 20 MB) |
-| `DELETE` | `/api/pdf-files/:id` | Yes | Delete a PDF and its assignments |
-| `GET` | `/api/company-pdfs` | Yes | List all structure–PDF assignments |
-| `POST` | `/api/company-pdfs` | Yes | Assign a PDF to a structure |
-| `DELETE` | `/api/company-pdfs/:company_id/:pdf_id` | Yes | Remove an assignment |
+| `GET` | `/api/companies` | No | Structures (never their code), with `locked` for this visitor |
+| `POST` | `/api/companies/:id/unlock` | No | `code`: opens a reserved structure in this browser for 30 days |
+| `GET` | `/api/admin/companies` | Yes | Structures the account manages, with their code and content counts |
+| `POST` | `/api/companies` | `admin` | Create a structure |
+| `PATCH` | `/api/companies/:id` | Yes (its admins) | `name`, `description`, `color`, `logoUrl`, `visibility` (`public` / `code`), `accessCode`, `sortOrder` (`admin` accounts) |
+| `DELETE` | `/api/companies/:id` | `admin` | 409 while it still has its own content |
+| `GET` | `/api/pdf-files` | No / Yes | `?company_id=` for visitors (403 `locked` without the code); without it, admins only |
+| `POST` | `/api/pdf-files/upload` | Yes | Field `pdf` (max 20 MB), `name`, `structureId` (empty = shared library, `admin` accounts) |
+| `PATCH` / `DELETE` | `/api/pdf-files/:id` | Yes | Rename or delete (shared: `admin` accounts; own: its structure's admins) |
+| `GET` | `/api/company-pdfs` | Yes | Assignments of the account's structures |
+| `POST` / `DELETE` | `/api/company-pdfs`… | Yes | Assign / remove, on the account's structures only |
+
+### Admin accounts (`admin` accounts only)
+
+| Method | Route | Notes |
+|---|---|---|
+| `GET` | `/api/admin/accounts` | Accounts with role, structures, state, last sign-in |
+| `POST` | `/api/admin/accounts` | `username`, `password`, `role`, `structureIds`, `displayName` |
+| `PATCH` | `/api/admin/accounts/:id` | `role`, `structureIds`, `active`, `canGenerateVideos`, `displayName` |
+| `POST` | `/api/admin/accounts/:id/password` | New password; closes the account's sessions |
+| `DELETE` | `/api/admin/accounts/:id` | Not yourself; ClearDoc always keeps an active `admin` account |
+

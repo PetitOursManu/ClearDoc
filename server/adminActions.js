@@ -40,11 +40,45 @@ export const SETTINGS_KEYS = [
 export const isSecretSetting = (key) => key.includes('KEY');
 
 const ZONE_SELECT = `
-  SELECT pz.id, pz.document_id, pz.x, pz.y, pz.width, pz.height, pz.created_at,
-         d.title as document_title
+  SELECT pz.id, pz.model_id, pz.document_id, pz.x, pz.y, pz.width, pz.height, pz.created_at,
+         d.title as document_title, m.name as model_name
   FROM payslip_zones pz
   LEFT JOIN documents d ON pz.document_id = d.id
+  LEFT JOIN payslip_models m ON pz.model_id = m.id
 `;
+
+const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+/** Adresse d'un fichier envoyé sur ce serveur (/uploads/…), ou null. */
+const uploadPath = (v) => (typeof v === 'string' && /^\/uploads\/[A-Za-z0-9._-]+$/.test(v) ? v : null);
+const ACCESS_CODE = /^[\p{L}\p{N} _-]{4,64}$/u;
+
+/** Structure telle que la voit l'interface ; le code d'accès seulement si `withCode`. */
+export function parseCompany(row, { withCode = false } = {}) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description || '',
+    color: row.color || null,
+    logoUrl: row.logo_path || null,
+    visibility: row.visibility === 'code' && row.access_code ? 'code' : 'public',
+    sortOrder: row.sort_order || 0,
+    created_at: row.created_at,
+    ...(withCode ? { accessCode: row.access_code || '' } : {}),
+  };
+}
+
+export function parseModel(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    structureId: row.structure_id || null,
+    name: row.name,
+    imageUrl: row.image_path || null,
+    sortOrder: row.sort_order || 0,
+    created_at: row.created_at,
+  };
+}
 
 export function parseDocument(row) {
   if (!row) return null;
@@ -54,6 +88,7 @@ export function parseDocument(row) {
     description: row.description,
     imageUrl: row.image_path || '',
     videoUrl: row.video_url || '',
+    structureId: row.structure_id || null,
     category: row.category,
     keywords: JSON.parse(row.keywords || '[]'),
     created_at: row.created_at,
@@ -79,8 +114,30 @@ export function createAdminActions(o) {
 
   /* ---------- Lignes de paie (documents) ---------- */
 
-  function listDocuments() {
-    return db.prepare('SELECT * FROM documents ORDER BY created_at DESC').all().map(parseDocument);
+  /**
+   * Explications. Sans filtre : toutes. Avec `{ structureIds, common }` : les communes
+   * (si `common`) et celles de ces structures.
+   */
+  function listDocuments(filter = null) {
+    if (!filter) return db.prepare('SELECT * FROM documents ORDER BY created_at DESC').all().map(parseDocument);
+    const ids = [...new Set(filter.structureIds || [])];
+    const parts = [];
+    if (filter.common) parts.push('structure_id IS NULL');
+    if (ids.length) parts.push(`structure_id IN (${ids.map(() => '?').join(', ')})`);
+    if (!parts.length) return [];
+    return db.prepare(`SELECT * FROM documents WHERE ${parts.join(' OR ')} ORDER BY created_at DESC`)
+      .all(...ids).map(parseDocument);
+  }
+
+  const companyRow = (id) => db.prepare('SELECT * FROM companies WHERE id = ?').get(id);
+
+  /** structure_id d'un corps de requête : undefined (absent), null (commun) ou un id existant. */
+  function structureIdFrom(body) {
+    const raw = body.structureId !== undefined ? body.structureId : body.structure_id;
+    if (raw === undefined) return undefined;
+    if (raw === null || raw === '') return null;
+    if (typeof raw !== 'string' || !companyRow(raw)) fail(400, 'structure_not_found', 'Structure introuvable');
+    return raw;
   }
 
   function getDocument(id) {
@@ -94,11 +151,12 @@ export function createAdminActions(o) {
     const docId = id || uuidv4();
     const imagePath = image_path || imageUrl || null;
     const keywordsStr = JSON.stringify(Array.isArray(keywords) ? keywords : []);
+    const structureId = structureIdFrom(body) ?? null;
 
     db.prepare(`
-      INSERT INTO documents (id, title, description, image_path, category, keywords)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(docId, title || '', sanitizeRichHtml(description || ''), imagePath, category || 'autres', keywordsStr);
+      INSERT INTO documents (id, title, description, image_path, category, keywords, structure_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(docId, title || '', sanitizeRichHtml(description || ''), imagePath, category || 'autres', keywordsStr, structureId);
 
     return parseDocument(getDoc(docId));
   }
@@ -115,6 +173,8 @@ export function createAdminActions(o) {
     const keywordsStr = keywords !== undefined
       ? JSON.stringify(Array.isArray(keywords) ? keywords : [])
       : existing.keywords;
+    const structureIn = structureIdFrom(body);
+    const structureId = structureIn === undefined ? existing.structure_id : structureIn;
 
     db.prepare(`
       UPDATE documents SET
@@ -123,6 +183,7 @@ export function createAdminActions(o) {
         image_path = ?,
         category = ?,
         keywords = ?,
+        structure_id = ?,
         updated_at = CURRENT_TIMESTAMP
       WHERE id = ?
     `).run(
@@ -131,6 +192,7 @@ export function createAdminActions(o) {
       imagePath,
       category !== undefined ? category : existing.category,
       keywordsStr,
+      structureId,
       id
     );
 
@@ -147,7 +209,10 @@ export function createAdminActions(o) {
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
     }
 
-    db.prepare('DELETE FROM documents WHERE id = ?').run(id);
+    db.transaction(() => {
+      db.prepare('DELETE FROM payslip_zones WHERE document_id = ?').run(id);
+      db.prepare('DELETE FROM documents WHERE id = ?').run(id);
+    })();
     return { ok: true, id };
   }
 
@@ -204,14 +269,67 @@ export function createAdminActions(o) {
   /* ---------- Structures (companies) ---------- */
 
   function listCompanies() {
-    return db.prepare('SELECT * FROM companies ORDER BY name').all();
+    return db.prepare('SELECT * FROM companies ORDER BY sort_order, name').all();
   }
 
-  function createCompany(name) {
+  function getCompany(id) {
+    const row = companyRow(id);
+    if (!row) fail(404, 'company_not_found', 'Structure introuvable');
+    return row;
+  }
+
+  function createCompany(name, fields = {}) {
     if (typeof name !== 'string' || !name.trim()) fail(400, 'company_name_required', 'Le nom est requis');
     const id = uuidv4();
-    db.prepare('INSERT INTO companies (id, name) VALUES (?, ?)').run(id, name.trim());
-    return db.prepare('SELECT * FROM companies WHERE id = ?').get(id);
+    db.prepare('INSERT INTO companies (id, name) VALUES (?, ?)').run(id, name.trim().slice(0, 120));
+    if (Object.keys(fields).length) updateCompany(id, fields);
+    return companyRow(id);
+  }
+
+  /**
+   * Présentation et accès d'une structure. Champs : name, description, color (#rrggbb),
+   * logoUrl (/uploads/…), visibility ('public' | 'code'), accessCode, sortOrder.
+   * Un nouveau code d'accès referme l'accès des visiteurs qui avaient l'ancien.
+   */
+  function updateCompany(id, fields = {}) {
+    const existing = getCompany(id);
+    const next = { ...existing };
+    if (fields.name !== undefined) {
+      if (typeof fields.name !== 'string' || !fields.name.trim()) fail(400, 'company_name_required', 'Le nom est requis');
+      next.name = fields.name.trim().slice(0, 120);
+    }
+    if (fields.description !== undefined) next.description = String(fields.description || '').slice(0, 500);
+    if (fields.color !== undefined) {
+      if (fields.color && !HEX_COLOR.test(fields.color)) fail(400, 'company_color_invalid', 'Couleur invalide (#rrggbb)');
+      next.color = fields.color || null;
+    }
+    if (fields.logoUrl !== undefined) {
+      if (fields.logoUrl && !uploadPath(fields.logoUrl)) fail(400, 'company_logo_invalid', 'Logo invalide');
+      next.logo_path = fields.logoUrl || null;
+    }
+    if (fields.sortOrder !== undefined) next.sort_order = Number.isFinite(+fields.sortOrder) ? Math.trunc(+fields.sortOrder) : 0;
+    if (fields.accessCode !== undefined) {
+      const code = String(fields.accessCode || '').trim();
+      if (code && !ACCESS_CODE.test(code)) {
+        fail(400, 'company_code_invalid', 'Le code d\'accès doit faire 4 à 64 lettres, chiffres, espaces ou tirets');
+      }
+      if ((code || null) !== (existing.access_code || null)) {
+        next.access_code = code || null;
+        next.access_version = (existing.access_version || 0) + 1;
+      }
+    }
+    if (fields.visibility !== undefined) {
+      if (!['public', 'code'].includes(fields.visibility)) fail(400, 'company_visibility_invalid', 'Visibilité invalide');
+      next.visibility = fields.visibility;
+    }
+    if (next.visibility === 'code' && !next.access_code) {
+      fail(400, 'company_code_required', 'Choisissez un code d\'accès pour protéger cette structure');
+    }
+    db.prepare(`UPDATE companies SET name = ?, description = ?, color = ?, logo_path = ?, visibility = ?,
+                access_code = ?, access_version = ?, sort_order = ? WHERE id = ?`)
+      .run(next.name, next.description || '', next.color, next.logo_path, next.visibility,
+        next.access_code, next.access_version || 0, next.sort_order || 0, id);
+    return companyRow(id);
   }
 
   function renameCompany(id, name) {
@@ -222,16 +340,66 @@ export function createAdminActions(o) {
     return db.prepare('SELECT * FROM companies WHERE id = ?').get(id);
   }
 
-  /** Supprime la structure et ses assignations de PDF (pas les PDF). */
+  /** Ce qui appartient encore à la structure (explications, fiches de paie, documents). */
+  function companyContent(id) {
+    const n = (sql) => db.prepare(sql).get(id).n;
+    return {
+      documents: n('SELECT COUNT(*) AS n FROM documents WHERE structure_id = ?'),
+      models: n('SELECT COUNT(*) AS n FROM payslip_models WHERE structure_id = ?'),
+      pdfs: n('SELECT COUNT(*) AS n FROM pdf_files WHERE structure_id = ?'),
+    };
+  }
+
+  /**
+   * Supprime la structure, ses assignations de PDF et les liens de ses admins.
+   * Refusé tant qu'elle a son propre contenu (rien n'est effacé par surprise).
+   */
   function deleteCompany(id) {
     const existing = db.prepare('SELECT * FROM companies WHERE id = ?').get(id);
     if (!existing) fail(404, 'company_not_found', 'Entreprise non trouvée');
-    db.prepare('DELETE FROM company_pdfs WHERE company_id = ?').run(id);
-    db.prepare('DELETE FROM companies WHERE id = ?').run(id);
+    const c = companyContent(id);
+    if (c.documents + c.models + c.pdfs > 0) {
+      fail(409, 'company_not_empty',
+        `Cette structure a encore ${c.documents} explication(s), ${c.models} fiche(s) de paie et ${c.pdfs} document(s) : supprimez-les d'abord`,
+        c);
+    }
+    db.transaction(() => {
+      db.prepare('DELETE FROM company_pdfs WHERE company_id = ?').run(id);
+      db.prepare('DELETE FROM admin_structures WHERE company_id = ?').run(id);
+      db.prepare('DELETE FROM companies WHERE id = ?').run(id);
+    })();
     return { ok: true, id };
   }
 
   /* ---------- Fichiers PDF et assignations ---------- */
+
+  /** Les PDF que voit un admin de ces structures : bibliothèque commune + les leurs. */
+  function listPdfFilesFor(structureIds) {
+    const ids = [...new Set(structureIds || [])];
+    const own = ids.length ? ` OR structure_id IN (${ids.map(() => '?').join(', ')})` : '';
+    return db.prepare(`SELECT * FROM pdf_files WHERE structure_id IS NULL${own} ORDER BY name`).all(...ids);
+  }
+
+  const getPdf = (id) => db.prepare('SELECT * FROM pdf_files WHERE id = ?').get(id);
+
+  /** Enregistre un PDF envoyé ; propre à une structure (elle lui est alors assignée) ou commun. */
+  function createPdfFile({ name, filename, structureId = null }) {
+    if (structureId && !companyRow(structureId)) fail(400, 'structure_not_found', 'Structure introuvable');
+    const id = uuidv4();
+    db.transaction(() => {
+      db.prepare('INSERT INTO pdf_files (id, name, filename, structure_id) VALUES (?, ?, ?, ?)')
+        .run(id, String(name || 'Document').slice(0, 200), filename, structureId);
+      if (structureId) db.prepare('INSERT OR IGNORE INTO company_pdfs (company_id, pdf_id) VALUES (?, ?)').run(structureId, id);
+    })();
+    return getPdf(id);
+  }
+
+  function renamePdfFile(id, name) {
+    if (!getPdf(id)) fail(404, 'pdf_not_found', 'Fichier non trouvé');
+    if (typeof name !== 'string' || !name.trim()) fail(400, 'pdf_name_required', 'Le nom est requis');
+    db.prepare('UPDATE pdf_files SET name = ? WHERE id = ?').run(name.trim().slice(0, 200), id);
+    return getPdf(id);
+  }
 
   function listPdfFiles(companyId) {
     if (companyId) {
@@ -256,12 +424,24 @@ export function createAdminActions(o) {
     return { ok: true, id };
   }
 
-  function listAssignments() {
-    return db.prepare('SELECT company_id, pdf_id FROM company_pdfs').all();
+  /** Assignations ; seulement celles de ces structures si `structureIds` est donné. */
+  function listAssignments(structureIds = null) {
+    if (!structureIds) return db.prepare('SELECT company_id, pdf_id FROM company_pdfs').all();
+    const ids = [...new Set(structureIds)];
+    if (!ids.length) return [];
+    return db.prepare(`SELECT company_id, pdf_id FROM company_pdfs WHERE company_id IN (${ids.map(() => '?').join(', ')})`)
+      .all(...ids);
   }
 
   function assignPdf(companyId, pdfId) {
     if (!companyId || !pdfId) fail(400, 'assignment_required', 'company_id et pdf_id requis');
+    if (!companyRow(companyId)) fail(404, 'company_not_found', 'Structure introuvable');
+    const pdf = getPdf(pdfId);
+    if (!pdf) fail(404, 'pdf_not_found', 'Fichier non trouvé');
+    // Un PDF propre à une structure ne s'assigne qu'à elle.
+    if (pdf.structure_id && pdf.structure_id !== companyId) {
+      fail(409, 'pdf_owned', 'Ce document appartient à une autre structure');
+    }
     db.prepare('INSERT OR IGNORE INTO company_pdfs (company_id, pdf_id) VALUES (?, ?)').run(companyId, pdfId);
     return { ok: true };
   }
@@ -271,26 +451,133 @@ export function createAdminActions(o) {
     return { ok: true };
   }
 
-  /* ---------- Fiche de paie interactive ---------- */
+  /* ---------- Fiches de paie interactives (modèles et zones) ---------- */
 
-  function listZones() {
+  const getModelRow = (id) => db.prepare('SELECT * FROM payslip_models WHERE id = ?').get(id);
+
+  function getModel(id) {
+    const row = getModelRow(id);
+    if (!row) fail(404, 'model_not_found', 'Fiche de paie introuvable');
+    return row;
+  }
+
+  /**
+   * Fiches de paie. Sans filtre : toutes. Avec `{ structureIds, defaults }` : les fiches
+   * par défaut (si `defaults`) et celles de ces structures.
+   */
+  function listModels(filter = null) {
+    const order = 'ORDER BY (structure_id IS NOT NULL), structure_id, sort_order, created_at';
+    if (!filter) return db.prepare(`SELECT * FROM payslip_models ${order}`).all().map(parseModel);
+    const ids = [...new Set(filter.structureIds || [])];
+    const parts = [];
+    if (filter.defaults) parts.push('structure_id IS NULL');
+    if (ids.length) parts.push(`structure_id IN (${ids.map(() => '?').join(', ')})`);
+    if (!parts.length) return [];
+    return db.prepare(`SELECT * FROM payslip_models WHERE ${parts.join(' OR ')} ${order}`).all(...ids).map(parseModel);
+  }
+
+  /**
+   * Les fiches qu'un visiteur de cette structure voit, avec leurs zones : celles de la
+   * structure si elle en a, sinon les fiches par défaut.
+   */
+  function modelsForStructure(structureId) {
+    let rows = structureId
+      ? db.prepare('SELECT * FROM payslip_models WHERE structure_id = ? ORDER BY sort_order, created_at').all(structureId)
+      : [];
+    const own = rows.length > 0;
+    if (!own) rows = db.prepare('SELECT * FROM payslip_models WHERE structure_id IS NULL ORDER BY sort_order, created_at').all();
+    return {
+      own,
+      models: rows.map((r) => ({ ...parseModel(r), zones: listZones(r.id) })),
+    };
+  }
+
+  function createModel({ name, structureId = null } = {}) {
+    if (typeof name !== 'string' || !name.trim()) fail(400, 'model_name_required', 'Le nom de la fiche est requis');
+    if (structureId && !companyRow(structureId)) fail(400, 'structure_not_found', 'Structure introuvable');
+    const id = uuidv4();
+    const last = db.prepare('SELECT MAX(sort_order) AS m FROM payslip_models WHERE structure_id IS ?').get(structureId ?? null).m;
+    db.prepare('INSERT INTO payslip_models (id, structure_id, name, sort_order) VALUES (?, ?, ?, ?)')
+      .run(id, structureId ?? null, name.trim().slice(0, 80), (last ?? -1) + 1);
+    return parseModel(getModelRow(id));
+  }
+
+  /** Nom, ordre ou image (/uploads/…) d'une fiche. */
+  function updateModel(id, fields = {}) {
+    const existing = getModel(id);
+    let name = existing.name;
+    if (fields.name !== undefined) {
+      if (typeof fields.name !== 'string' || !fields.name.trim()) fail(400, 'model_name_required', 'Le nom de la fiche est requis');
+      name = fields.name.trim().slice(0, 80);
+    }
+    const sortOrder = fields.sortOrder !== undefined && Number.isFinite(+fields.sortOrder)
+      ? Math.trunc(+fields.sortOrder) : existing.sort_order;
+    let imagePath = existing.image_path;
+    if (fields.imageUrl !== undefined) {
+      if (fields.imageUrl && !uploadPath(fields.imageUrl)) fail(400, 'model_image_invalid', 'Image invalide');
+      imagePath = fields.imageUrl || null;
+    }
+    db.prepare('UPDATE payslip_models SET name = ?, sort_order = ?, image_path = ? WHERE id = ?').run(name, sortOrder, imagePath, id);
+    return parseModel(getModelRow(id));
+  }
+
+  /** Supprime la fiche et ses zones. */
+  function deleteModel(id) {
+    getModel(id);
+    db.transaction(() => {
+      db.prepare('DELETE FROM payslip_zones WHERE model_id = ?').run(id);
+      db.prepare('DELETE FROM payslip_models WHERE id = ?').run(id);
+    })();
+    return { ok: true, id };
+  }
+
+  /** Première fiche par défaut, créée (« Fiche de paie ») s'il n'y en a aucune. */
+  function defaultModel(create = false) {
+    const row = db.prepare('SELECT * FROM payslip_models WHERE structure_id IS NULL ORDER BY sort_order, created_at LIMIT 1').get();
+    if (row || !create) return row || null;
+    return getModelRow(createModel({ name: 'Fiche de paie' }).id);
+  }
+
+  /** Une zone ne renvoie qu'à une explication commune ou de la structure de sa fiche. */
+  function checkZoneDocument(model, documentId) {
+    const doc = getDoc(documentId);
+    if (!doc) fail(404, 'document_not_found', 'Document non trouvé');
+    if (doc.structure_id && doc.structure_id !== model.structure_id) {
+      fail(400, 'zone_document_scope', 'Cette explication appartient à une autre structure');
+    }
+  }
+
+  /** Zones d'une fiche, ou toutes. */
+  function listZones(modelId) {
+    if (modelId) return db.prepare(`${ZONE_SELECT} WHERE pz.model_id = ? ORDER BY pz.created_at ASC`).all(modelId);
     return db.prepare(`${ZONE_SELECT} ORDER BY pz.created_at ASC`).all();
+  }
+
+  function getZoneRow(id) {
+    return db.prepare('SELECT * FROM payslip_zones WHERE id = ?').get(id);
   }
 
   function createZone(body = {}) {
     const { document_id, x, y, width, height } = body;
     if (!document_id) fail(400, 'zone_document_required', 'document_id requis');
+    const modelId = body.model_id || body.modelId;
+    const model = modelId ? getModel(modelId) : defaultModel(true);
+    checkZoneDocument(model, document_id);
     const id = uuidv4();
-    db.prepare('INSERT INTO payslip_zones (id, document_id, x, y, width, height) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, document_id, Number(x), Number(y), Number(width), Number(height));
+    db.prepare('INSERT INTO payslip_zones (id, model_id, document_id, x, y, width, height) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, model.id, document_id, Number(x), Number(y), Number(width), Number(height));
     return db.prepare(`${ZONE_SELECT} WHERE pz.id = ?`).get(id);
   }
 
   /** Mise à jour partielle : un champ absent garde sa valeur. */
   function updateZone(id, body = {}) {
-    const existing = db.prepare('SELECT * FROM payslip_zones WHERE id = ?').get(id);
+    const existing = getZoneRow(id);
     if (!existing) fail(404, 'zone_not_found', 'Zone non trouvée');
     const { document_id, x, y, width, height } = body;
+    if (document_id && document_id !== existing.document_id) {
+      const model = existing.model_id ? getModelRow(existing.model_id) : null;
+      checkZoneDocument(model || { structure_id: null }, document_id);
+    }
     db.prepare('UPDATE payslip_zones SET document_id = ?, x = ?, y = ?, width = ?, height = ? WHERE id = ?')
       .run(
         document_id ?? existing.document_id,
@@ -304,14 +591,20 @@ export function createAdminActions(o) {
   }
 
   function deleteZone(id) {
-    const existing = db.prepare('SELECT * FROM payslip_zones WHERE id = ?').get(id);
+    const existing = getZoneRow(id);
     if (!existing) fail(404, 'zone_not_found', 'Zone non trouvée');
     db.prepare('DELETE FROM payslip_zones WHERE id = ?').run(id);
     return { ok: true, id };
   }
 
+  /** Image de la première fiche par défaut (ancienne fiche unique). */
   function payslipModelImage() {
-    return db.prepare("SELECT value FROM payslip_settings WHERE key = 'model_image_path'").get()?.value || null;
+    return defaultModel()?.image_path || null;
+  }
+
+  /** Change l'image de la première fiche par défaut (créée s'il n'y en a pas). */
+  function setDefaultModelImage(imageUrl) {
+    return updateModel(defaultModel(true).id, { imageUrl });
   }
 
   /* ---------- Réglages (IA, voix, apparence des vidéos) ---------- */
@@ -449,9 +742,10 @@ export function createAdminActions(o) {
   return {
     listDocuments, getDocument, createDocument, updateDocument, deleteDocument,
     listCategories, categoryUsage, createCategory, renameCategory, deleteCategory,
-    listCompanies, createCompany, renameCompany, deleteCompany,
-    listPdfFiles, deletePdfFile, listAssignments, assignPdf, unassignPdf,
-    listZones, createZone, updateZone, deleteZone, payslipModelImage,
+    listCompanies, getCompany, createCompany, renameCompany, updateCompany, deleteCompany, companyContent,
+    listPdfFiles, listPdfFilesFor, createPdfFile, renamePdfFile, deletePdfFile, listAssignments, assignPdf, unassignPdf,
+    listModels, getModel, modelsForStructure, createModel, updateModel, deleteModel,
+    listZones, createZone, updateZone, deleteZone, payslipModelImage, setDefaultModelImage,
     readMaskedSettings, saveSettings,
     remotionStatus, watermarkStatus, deleteWatermark,
     listVideos, getPendingVideo, publishVideo, discardVideo, deleteVideo,

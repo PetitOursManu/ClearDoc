@@ -12,6 +12,7 @@ import bcrypt from 'bcryptjs';
 import {
   BCRYPT_COST, SESSION_COOKIE, createAdminSessions, checkPassword, canGenerateVideos, hasPassword,
 } from './accounts.js';
+import { adminScope } from './structures.js';
 
 export const PASSWORD_MIN_LENGTH = 10;
 const PASSWORD_MAX_LENGTH = 200;
@@ -148,6 +149,8 @@ export function createAuth(o) {
         role: s.role,
         canGenerateVideos: canGenerateVideos(s.account),
         hasPassword: hasPassword(s.account),
+        // Structures gérées par un admin de structure (vide pour un compte admin : il gère tout).
+        structureIds: adminScope(db, s.account).structureIds,
       });
     });
 

@@ -22,7 +22,11 @@ import {
 import { PayslipItem } from '@/types/payslip';
 import { Category } from '@/types/category';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useAuth } from '@/contexts/AuthContext';
+import { useStructure } from '@/contexts/StructureContext';
 import { getCategories, deleteVideo } from '@/config/apiConfig';
+
+const COMMON = '__common__';
 
 const fallbackCategories: Category[] = [
   { id: 'salaire', title: 'Salaire' },
@@ -42,6 +46,9 @@ interface EditDialogProps {
 
 export function EditDialog({ item, open, onOpenChange, onSave, onVideoDeleted }: EditDialogProps) {
   const { t } = useLanguage();
+  const { isFullAdmin, canManage } = useAuth();
+  const { structures } = useStructure();
+  const manageable = structures.filter(s => canManage(s.id));
   const [categories, setCategories] = useState<Category[]>(fallbackCategories);
   const [editedItem, setEditedItem] = useState<PayslipItem | null>(null);
   const [deletingVideo, setDeletingVideo] = useState(false);
@@ -111,6 +118,28 @@ export function EditDialog({ item, open, onOpenChange, onSave, onVideoDeleted }:
             />
           </div>
           
+          {(isFullAdmin || manageable.length > 0) && (
+            <div className="space-y-2">
+              <Label htmlFor="structure">Visible par</Label>
+              <Select
+                value={editedItem.structureId ?? COMMON}
+                onValueChange={(value) =>
+                  setEditedItem({ ...editedItem, structureId: value === COMMON ? null : value })
+                }
+              >
+                <SelectTrigger id="structure">
+                  <SelectValue placeholder="Choisir" />
+                </SelectTrigger>
+                <SelectContent>
+                  {isFullAdmin && <SelectItem value={COMMON}>Toutes les structures (explication commune)</SelectItem>}
+                  {manageable.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>Seulement {s.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
           <div className="space-y-2">
             <Label htmlFor="category">{t('edit.field.category')}</Label>
             <Select
