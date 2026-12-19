@@ -50,14 +50,13 @@ function ProviderForm({ kind, data, onSaved, canTest }: { kind: VideoAiKind; dat
 
   useEffect(() => () => { if (audioUrl.current) URL.revokeObjectURL(audioUrl.current); }, []);
 
-  // Voix proposées : relues quand le service change ou reçoit sa clé.
+  // Voix proposées : relues quand le service change, reçoit sa clé ou un autre modèle.
   useEffect(() => {
     if (kind !== 'voice') return;
     let cancelled = false;
-    setModels([]);
     getVoiceModels(provider).then(r => { if (!cancelled) setModels(r.models); }).catch(() => { /* on peut écrire l'identifiant */ });
     return () => { cancelled = true; };
-  }, [kind, provider, saved.key]);
+  }, [kind, provider, saved.key, saved.model]);
 
   const set = (fields: Partial<VideoAiProvider>) => { setDone(false); setDraft(d => ({ ...d, ...fields })); };
   const p = `ai-${kind}`;
@@ -67,7 +66,7 @@ function ProviderForm({ kind, data, onSaved, canTest }: { kind: VideoAiKind; dat
     const next = await saveVideoAi({ [kind]: {
       provider, model: draft.model === saved.defaultModel ? '' : draft.model, key: draft.key,
       ...(saved.ownAddress ? { baseUrl: draft.baseUrl } : {}),
-      ...(kind === 'voice' ? { voice: draft.voice === saved.defaultVoice ? '' : draft.voice } : {}),
+      ...(kind === 'voice' ? { voice: draft.voice === saved.defaultVoice && draft.model === saved.defaultModel ? '' : draft.voice } : {}),
     } });
     // Seulement ce formulaire : les saisies en cours dans l'autre restent.
     setDraft(next[kind].providers[provider]);
@@ -75,6 +74,7 @@ function ProviderForm({ kind, data, onSaved, canTest }: { kind: VideoAiKind; dat
   };
   const choose = (id: string) => {
     setProvider(id);
+    setModels([]);
     setDraft(view.providers[id]);
     setResult(null);
     setError(null);
