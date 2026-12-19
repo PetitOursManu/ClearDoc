@@ -111,7 +111,7 @@ export function StructurePicker({ className = '', label = 'Votre structure' }: S
       </Label>
       <div className="flex flex-wrap items-center gap-2">
         <Select value={selectedId ?? NONE} onValueChange={onChange}>
-          <SelectTrigger id="structure-picker" className="h-11 min-w-[14rem] flex-1 sm:flex-none bg-white dark:bg-slate-900">
+          <SelectTrigger id="structure-picker" className="h-11 min-w-[14rem] flex-1 sm:flex-none bg-card">
             <SelectValue placeholder="Choisir ma structure" />
           </SelectTrigger>
           <SelectContent>

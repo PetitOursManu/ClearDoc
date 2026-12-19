@@ -129,7 +129,7 @@ export function PayslipDetail({ item, onBack, isAdmin, onEdit }: PayslipDetailPr
               <p className="text-sm text-muted-foreground">
                 Lien direct : 
                 <code className="ml-2 px-2 py-1 bg-muted rounded text-xs">
-                  {window.location.origin}#{item.id}
+                  {window.location.origin}/explications#{item.id}
                 </code>
               </p>
             </div>

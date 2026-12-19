@@ -48,7 +48,7 @@ export function LoginJournal() {
       </div>
       {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400 mb-4">{error}</p>}
 
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 overflow-hidden">
+      <div className="bg-card rounded-2xl border border-border overflow-hidden">
         <ul className="divide-y dark:divide-slate-800">
           {logs.map(l => (
             <li key={l.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-3 text-sm">

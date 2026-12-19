@@ -20,6 +20,8 @@ import { migrateStructures, createStructureAccess } from './server/structures.js
 import { createContentRouter, createUploadsGuard } from './server/routes/content.js';
 import { createAccountsRouter } from './server/routes/accounts.js';
 import { createAdminRouter } from './server/routes/admin.js';
+import { createInfoRouter } from './server/routes/info.js';
+import { migrateInfoBlocks, createInfoBlocks } from './server/infoBlocks.js';
 import {
   securityHeaders, trustProxySetting, allowedCorsOrigins, migrateSanitizeDescriptions,
   sanitizeRichHtml, sendServerError, GENERIC_SERVER_ERROR,
@@ -163,6 +165,8 @@ migrateAccounts(db);
 // Structures : présentation, code d'accès, admins de structure, contenu par structure,
 // fiches de paie multiples (l'ancienne fiche unique devient la fiche par défaut)
 migrateStructures(db);
+// Blocs « Informations » des structures (texte, liens, images, contacts…)
+migrateInfoBlocks(db);
 
 // Nettoyage unique du HTML des descriptions déjà enregistrées (original sauvegardé)
 const sanitizedCount = migrateSanitizeDescriptions(db);
@@ -403,6 +407,14 @@ app.use(createAccountsRouter({ db, requireFullAdmin, sessions: auth.sessions }))
 // ============================================
 
 app.use(createAdminRouter({ db, actions: adminActions, sessions: auth.sessions, requireAuth, requireFullAdmin }));
+
+// ============================================
+// ROUTES - INFORMATIONS DES STRUCTURES (blocs mis en page par leurs admins)
+// ============================================
+
+app.use(createInfoRouter({
+  db, blocks: createInfoBlocks(db), sessions: auth.sessions, access: structureAccess, requireAuth,
+}));
 
 // ============================================
 // ROUTES - UPLOAD D'IMAGES (tout admin : descriptions, fiches de paie, logos)

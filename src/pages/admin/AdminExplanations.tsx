@@ -134,7 +134,7 @@ export function AdminExplanations() {
           {filtered.map(item => {
             const editable = item.editable !== false;
             return (
-              <li key={item.id} className="bg-white dark:bg-slate-900 rounded-xl border border-slate-100 dark:border-slate-800 p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+              <li key={item.id} className="bg-card rounded-xl border border-border p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3">
                 <div className="flex-1 min-w-0">
                   <p className="font-medium truncate">{item.title || <span className="text-muted-foreground">Sans titre</span>}</p>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1">

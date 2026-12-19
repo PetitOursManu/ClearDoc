@@ -42,7 +42,7 @@ export function PayslipCard({ item, onEdit, onDelete, isAdmin = false, structure
 
   return (
     <Card
-      className="overflow-hidden hover:shadow-lg transition-all duration-200 dark:bg-slate-900 dark:border-slate-800 cursor-pointer hover:scale-[1.02]"
+      className="overflow-hidden hover:shadow-lg transition-all duration-200 dark:bg-slate-900 cursor-pointer hover:scale-[1.02]"
       onClick={handleCardClick}
     >
       <div className="aspect-video w-full overflow-hidden bg-muted relative group">
@@ -58,7 +58,7 @@ export function PayslipCard({ item, onEdit, onDelete, isAdmin = false, structure
       <CardHeader>
         <div className="flex items-start justify-between gap-2">
           <div className="flex-1">
-            <CardTitle className="text-xl mb-2 dark:text-gray-100 hover:text-primary transition-colors">
+            <CardTitle className="text-xl mb-2 hover:text-primary transition-colors">
               {item.title}
             </CardTitle>
             <div className="flex flex-wrap items-center gap-2">

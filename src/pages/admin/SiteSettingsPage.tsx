@@ -11,7 +11,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 import { saveSiteSettings, SiteSettings } from '@/config/apiConfig';
 
-const SECTION = 'bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-100 dark:border-slate-800 p-5 space-y-4';
+const SECTION = 'bg-card rounded-2xl shadow-sm border border-border p-5 space-y-4';
 
 type BoolKey = { [K in keyof SiteSettings]: SiteSettings[K] extends boolean ? K : never }[keyof SiteSettings];
 

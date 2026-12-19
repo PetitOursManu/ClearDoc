@@ -1,12 +1,23 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import '@fontsource/nunito/400.css';
+import '@fontsource/nunito/600.css';
+import '@fontsource/nunito/700.css';
+import '@fontsource/fredoka/500.css';
+import '@fontsource/fredoka/600.css';
+import '@fontsource/merriweather/400.css';
+import '@fontsource/playfair-display/600.css';
+import '@fontsource/caveat/500.css';
+import '@fontsource/lexend/400.css';
 import './index.css';
 import App from './App.tsx';
 import { AdminLogin } from './pages/AdminLogin.tsx';
 import { PayslipMap } from './pages/PayslipMap.tsx';
 import { InteractivePayslip } from './pages/InteractivePayslip.tsx';
-import { CompanyDocuments } from './pages/CompanyDocuments.tsx';
+import { Home } from './pages/Home.tsx';
+import { InfoPage } from './pages/InfoPage.tsx';
+import { AdminInfoBlocks } from './pages/admin/AdminInfoBlocks.tsx';
 import { AdminPdfManager } from './pages/AdminPdfManager.tsx';
 import { VideoGenerator } from './pages/admin/VideoGenerator.tsx';
 import { KosmyBoardSettings } from './pages/admin/KosmyBoardSettings.tsx';
@@ -32,16 +43,18 @@ createRoot(document.getElementById('root')!).render(
           <AuthProvider>
             <StructureProvider>
             <Routes>
-              <Route path="/" element={<App />} />
+              <Route path="/" element={<Home />} />
               <Route path="/explications" element={<App />} />
               <Route path="/fiche-de-paie" element={<InteractivePayslip />} />
-              <Route path="/documents" element={<CompanyDocuments />} />
+              <Route path="/informations" element={<InfoPage />} />
+              <Route path="/documents" element={<Navigate to="/informations" replace />} />
               <Route path="/admin/login" element={<AdminLogin />} />
               <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<AdminDashboard />} />
                 <Route path="explications" element={<AdminExplanations />} />
                 <Route path="payslip-map" element={<PayslipMap />} />
                 <Route path="pdf-manager" element={<AdminPdfManager />} />
+                <Route path="informations" element={<AdminInfoBlocks />} />
                 <Route path="comptes" element={<AccountsAdmin />} />
                 <Route path="site" element={<SiteSettingsPage />} />
                 <Route path="journal" element={<LoginJournal />} />
