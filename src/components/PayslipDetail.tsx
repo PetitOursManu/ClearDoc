@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { ArrowLeft, ExternalLink, Info, Pencil } from 'lucide-react';
 import { PayslipItem } from '@/types/payslip';
 import { useLanguage } from '@/contexts/LanguageContext';
+import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 
 interface PayslipDetailProps {
   item: PayslipItem;
@@ -16,6 +17,7 @@ interface PayslipDetailProps {
 
 export function PayslipDetail({ item, onBack, isAdmin, onEdit }: PayslipDetailProps) {
   const { language } = useLanguage();
+  const { settings } = useSiteSettings();
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -64,8 +66,8 @@ export function PayslipDetail({ item, onBack, isAdmin, onEdit }: PayslipDetailPr
 
         <CardContent>
           <div className="space-y-6">
-            {/* Mention légale affichée sur toutes les fiches, au-dessus de la vidéo */}
-            <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-800 dark:text-amber-300">
+            {/* Mention légale affichée sur toutes les fiches, au-dessus de la vidéo (désactivable) */}
+            {settings.showVideoDisclaimer && <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 p-3 text-sm text-amber-800 dark:text-amber-300">
               <Info className="h-4 w-4 mt-0.5 shrink-0" />
               <p className="leading-relaxed">
                 {language === 'fr' ? (
@@ -92,7 +94,7 @@ export function PayslipDetail({ item, onBack, isAdmin, onEdit }: PayslipDetailPr
                   </>
                 )}
               </p>
-            </div>
+            </div>}
 
             {item.videoUrl && (
               <div className="rounded-xl overflow-hidden">

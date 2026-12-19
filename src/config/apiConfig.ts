@@ -713,3 +713,66 @@ export async function streamSSE(
   }
   if (buffer.trim()) emit(buffer);
 }
+
+// ============================================
+// PANNEAU D'ADMINISTRATION : options du site, tableau de bord, journal, sessions
+// ============================================
+
+export interface SiteSettings {
+  showLanguageToggle: boolean;
+  showThemeToggle: boolean;
+  showGithubLink: boolean;
+  githubUrl: string;
+  showPayslipPage: boolean;
+  showInfoPage: boolean;
+  showAgent: boolean;
+  showVideoDisclaimer: boolean;
+  footerYear: string;
+  footerText: string;
+  siteSubtitle: string;
+  defaultLanguage: 'fr' | 'en';
+  /** Année réellement affichée (« auto » résolu). */
+  footerYearShown: string;
+}
+
+export async function getSiteSettings(): Promise<SiteSettings> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/site-settings`, { method: 'GET' });
+}
+
+export async function saveSiteSettings(values: Partial<SiteSettings>): Promise<SiteSettings> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/site-settings`, { method: 'PUT', body: JSON.stringify(values) });
+}
+
+export interface AdminOverview {
+  full: boolean;
+  structures: number;
+  sharedDocuments: number;
+  ownDocuments: number;
+  defaultPayslips: number;
+  ownPayslips: number;
+  pdfs: number;
+  videos: number;
+  accounts: number | null;
+  warnings: { code: string; text: string }[];
+}
+
+export async function getAdminOverview(): Promise<AdminOverview> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/overview`, { method: 'GET' });
+}
+
+export interface LoginLog { id: number; username: string; success: boolean; ip: string | null; logged_at: string; }
+
+export async function getLoginLogs(offset = 0, failures = false): Promise<{ logs: LoginLog[]; total: number; failuresLastDay: number }> {
+  const q = `?limit=50&offset=${offset}${failures ? '&failures=1' : ''}`;
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/login-logs${q}`, { method: 'GET' });
+}
+
+export interface MySession { current: boolean; createdAt: number; lastSeenAt: number; ip: string | null; userAgent: string | null; }
+
+export async function getMySessions(): Promise<{ sessions: MySession[] }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/auth/sessions`, { method: 'GET' });
+}
+
+export async function closeOtherSessions(): Promise<{ ok: boolean; closed: number }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/auth/sessions/close-others`, { method: 'POST' });
+}
