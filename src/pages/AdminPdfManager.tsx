@@ -15,8 +15,10 @@ import {
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { ImageField } from '@/components/admin/ImageField';
+import { PeriodField } from '@/components/admin/PeriodField';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
+import { Period } from '@/lib/schedule';
 import {
   getAdminCompanies, createCompany, deleteCompany, updateCompany, getPdfFiles, uploadPdfFile, deletePdfFile,
   renamePdfFile, assignPdfToCompany, unassignPdfFromCompany, getAllCompanyPdfs, uploadImage, Structure,
@@ -50,6 +52,7 @@ function StructureDialog({ structure, onClose, onSaved }: {
   const [hasColor, setHasColor] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [imagePeriod, setImagePeriod] = useState<Period>({ from: null, until: null });
   const [protectedOn, setProtectedOn] = useState(false);
   const [code, setCode] = useState('');
   const [sortOrder, setSortOrder] = useState(0);
@@ -65,6 +68,7 @@ function StructureDialog({ structure, onClose, onSaved }: {
     setColor(structure.color || '#3b82f6');
     setLogoUrl(structure.logoUrl);
     setImageUrl(structure.imageUrl);
+    setImagePeriod({ from: structure.imageFrom ?? null, until: structure.imageUntil ?? null });
     setProtectedOn(structure.visibility === 'code');
     setCode(structure.accessCode || '');
     setSortOrder(structure.sortOrder || 0);
@@ -96,6 +100,8 @@ function StructureDialog({ structure, onClose, onSaved }: {
         color: hasColor ? color : null,
         logoUrl,
         imageUrl,
+        imageFrom: imagePeriod.from,
+        imageUntil: imagePeriod.until,
         accessCode: protectedOn ? code.trim() : '',
         visibility: protectedOn ? 'code' : 'public',
         ...(isFullAdmin ? { sortOrder } : {}),
@@ -133,6 +139,7 @@ function StructureDialog({ structure, onClose, onSaved }: {
             value={imageUrl}
             onChange={setImageUrl}
           />
+          {imageUrl && <PeriodField id="st-image-period" label="Programmer l’image et son bandeau" value={imagePeriod} onChange={setImagePeriod} />}
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
               <Switch id="st-has-color" checked={hasColor} onCheckedChange={setHasColor} />

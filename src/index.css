@@ -12,6 +12,10 @@
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Barres de défilement, calendriers et champs du navigateur aux couleurs du mode choisi. */
+html { color-scheme: light; }
+html.dark { color-scheme: dark; }
+
 body {
   margin: 0;
   padding: 0;

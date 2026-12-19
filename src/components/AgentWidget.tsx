@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2, Mic, Send, Square, X } from 'lucide-react';
 import { Cleary } from '@/components/Cleary';
+import { Markdown } from '@/components/Markdown';
 import { useStructure } from '@/contexts/StructureContext';
 import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 import { askAgent, getAgentConfig, transcribeAudio, AgentConfig, AgentMood } from '@/config/apiConfig';
+
+const MAX_QUESTION = 500;
 
 interface Message {
   role: 'user' | 'assistant';
@@ -61,6 +64,14 @@ export function AgentWidget() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open]);
+
+  // Le champ grandit avec la question, jusqu'à la limite fixée par sa classe max-h.
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  }, [input, open]);
 
   if (!config?.enabled || !settings.showAgent) return null;
   const sprite = (m: AgentMood) => config.sprites?.[m] || null;
@@ -130,7 +141,7 @@ export function AgentWidget() {
         <section
           role="dialog"
           aria-label={`Discuter avec ${config.name}`}
-          className="cd-anim cd-in cd-fade-up w-[min(24rem,calc(100vw-1.5rem))] h-[min(34rem,calc(100dvh-7rem))] flex flex-col rounded-3xl bg-card text-card-foreground border-2 border-sand dark:border-border shadow-xl overflow-hidden"
+          className="cd-anim cd-in cd-fade-up w-[min(31rem,calc(100vw-1.5rem))] h-[min(50rem,calc(100dvh-6.5rem))] sm:h-[min(50rem,calc(100dvh-8.5rem))] flex flex-col rounded-3xl bg-card text-card-foreground border-2 border-sand dark:border-border shadow-xl overflow-hidden"
         >
           <header className="flex items-center gap-3 px-4 py-3 bg-peach text-ink">
             <Cleary className="h-12 w-10 shrink-0" mood={mood} sprite={sprite(mood)} title={config.name} />
@@ -147,7 +158,13 @@ export function AgentWidget() {
             <p className="mr-8 rounded-2xl bg-muted px-4 py-3 text-[15px] leading-relaxed">{config.welcome}</p>
             {messages.map((m, i) => (
               <div key={i} className={m.role === 'user' ? 'ml-8' : 'mr-8'}>
-                <p className={`rounded-2xl px-4 py-3 text-[15px] leading-relaxed whitespace-pre-line ${m.role === 'user' ? 'bg-sky text-ink' : 'bg-muted'}`}>{m.content}</p>
+                {m.role === 'user'
+                  ? <p className="rounded-2xl px-4 py-3 text-[15px] leading-relaxed whitespace-pre-line break-words bg-sky text-ink">{m.content}</p>
+                  : (
+                    <div className="rounded-2xl px-4 py-3 text-[15px] leading-relaxed break-words bg-muted">
+                      <Markdown>{m.content}</Markdown>
+                    </div>
+                  )}
                 {m.sources && m.sources.length > 0 && (
                   <ul className="mt-1.5 flex flex-wrap gap-1.5">
                     {m.sources.map(s => (
@@ -171,20 +188,26 @@ export function AgentWidget() {
 
           <form
             onSubmit={e => { e.preventDefault(); send(input); }}
-            className="border-t-2 border-sand dark:border-border p-3 flex items-end gap-2"
+            className="border-t-2 border-sand dark:border-border p-3 sm:p-4 space-y-2"
           >
             <label htmlFor="cleary-input" className="sr-only">Votre question</label>
             <textarea
               id="cleary-input"
               ref={inputRef}
-              rows={1}
+              rows={2}
               value={input}
-              maxLength={500}
+              maxLength={MAX_QUESTION}
               onChange={e => setInput(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } }}
               placeholder="Ex. : c’est quoi le net à payer ?"
-              className="flex-1 resize-none max-h-28 rounded-2xl border-2 border-sand dark:border-border bg-background px-3 py-2.5 text-[15px] focus:outline-none focus:border-coral"
+              className="block w-full resize-none sm:min-h-[6.6rem] max-h-48 rounded-2xl border-2 border-sand dark:border-border bg-background px-4 py-3 text-base leading-relaxed focus:outline-none focus:border-coral"
             />
+            <div className="flex items-center justify-end gap-2">
+              <p className="mr-auto text-xs text-muted-foreground">
+                {input.length >= MAX_QUESTION - 100
+                  ? `${input.length} / ${MAX_QUESTION} caractères`
+                  : <span className="hidden sm:inline">Entrée pour envoyer, Maj + Entrée pour aller à la ligne</span>}
+              </p>
             {config.stt && (
               <button
                 type="button"
@@ -197,9 +220,10 @@ export function AgentWidget() {
                 {recording ? <Square className="h-4 w-4" /> : <Mic className="h-5 w-5" />}
               </button>
             )}
-            <button type="submit" disabled={!input.trim() || busy} aria-label="Envoyer" className="h-11 w-11 shrink-0 grid place-items-center rounded-2xl bg-primary text-primary-foreground disabled:opacity-40">
-              <Send className="h-5 w-5" />
+            <button type="submit" disabled={!input.trim() || busy} className="min-h-11 px-4 shrink-0 inline-flex items-center gap-2 rounded-2xl bg-primary text-primary-foreground font-bold disabled:opacity-40">
+              <Send className="h-5 w-5" aria-hidden="true" />Envoyer
             </button>
+            </div>
           </form>
           <p className="px-4 pb-2 text-[11px] text-muted-foreground">
             Vos questions sont envoyées à un service d’IA. N’y mettez pas d’informations personnelles.

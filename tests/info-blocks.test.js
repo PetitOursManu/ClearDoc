@@ -117,6 +117,25 @@ describe('lecture publique', () => {
     assert.deepEqual(r.own.map((b) => b.title), ['Paie']);
   });
 
+  test('bloc programmé : caché avant son heure, dates gardées pour l’admin', async () => {
+    const cookie = await login('alice');
+    const inOneHour = new Date(Date.now() + 3600_000).toISOString();
+    const r = await call('/api/info-blocks', { method: 'POST', cookie, body: { structureId: 'c1', type: 'callout', title: 'Bientôt', subtitle: 'Petit mot', content: { html: '<p>x</p>' }, showFrom: inOneHour } });
+    assert.equal(r.status, 201);
+    const { id } = await r.json();
+    const seen = async () => (await (await call('/api/info-blocks?structure=c1')).json());
+    assert.equal((await seen()).own.some((b) => b.title === 'Bientôt'), false);
+    assert.equal((await seen()).nextChange, inOneHour);
+    assert.equal((await call(`/api/info-blocks/${id}`, { method: 'PATCH', cookie, body: { showUntil: new Date(Date.now()).toISOString() } })).status, 400);
+    assert.equal((await call(`/api/info-blocks/${id}`, { method: 'PATCH', cookie, body: { showFrom: null, showUntil: inOneHour } })).status, 200);
+    const block = (await seen()).own.find((b) => b.title === 'Bientôt');
+    assert.equal(block.subtitle, 'Petit mot');
+    assert.equal('showUntil' in block, false);
+    const admin = (await (await call('/api/admin/info-blocks', { cookie })).json()).blocks.find((b) => b.id === id);
+    assert.equal(admin.showUntil, inOneHour);
+    await call(`/api/info-blocks/${id}`, { method: 'DELETE', cookie });
+  });
+
   test('structure protégée : seulement les communs sans code', async () => {
     const locked = await (await call('/api/info-blocks?structure=c2')).json();
     assert.equal(locked.locked, true);

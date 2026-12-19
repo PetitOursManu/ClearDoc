@@ -303,6 +303,8 @@ function cleanRow(table, row) {
 /** Réglages qui n'ont de sens qu'avec leur clé : jamais mélangés avec la clé d'une autre instance. */
 const KOSMY_KEYS = ['KOSMY_BOARD_ISSUER', 'KOSMY_BOARD_CLIENT_ID'];
 const AI_KEYS = ['AI_API_BASE_URL', 'AI_MODEL'];
+/** Services des vidéos : jamais l'adresse d'une archive avec une clé d'ici. */
+const VIDEO_AI_KEY = /^(VIDEO_(TEXT|VOICE)_KEY_[A-Z]+|AI_API_KEY|ELEVENLABS_API_KEY)$/;
 const AGENT_PARTS = [
   { secret: 'AGENT_API_KEY', fields: ['provider', 'baseUrl', 'model', 'thinking'] },
   { secret: 'AGENT_STT_API_KEY', fields: ['sttProvider', 'sttBaseUrl', 'sttModel'] },
@@ -330,6 +332,8 @@ function settingsToImport(db, rows) {
   return valid.flatMap((r) => {
     if (KOSMY_KEYS.includes(r.key) && !inArchive('KOSMY_BOARD_CLIENT_SECRET')) return [];
     if (AI_KEYS.includes(r.key) && keepLocal('AI_API_KEY')) return [];
+    if (r.key === 'VIDEO_AI' && !valid.some((x) => VIDEO_AI_KEY.test(x.key) && x.value)
+      && [...Object.keys(process.env), ...db.prepare("SELECT key FROM settings WHERE value != ''").all().map((x) => x.key)].some((k) => VIDEO_AI_KEY.test(k))) return [];
     if (r.key !== 'AGENT_SETTINGS') return [r];
     const next = parseObject(r.value);
     const here = parseObject(local('AGENT_SETTINGS'));

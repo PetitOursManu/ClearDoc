@@ -1,6 +1,6 @@
 // services/videoGenerator.js
 // Service de génération automatique de vidéos explicatives pour ClearDoc.
-// Pipeline : document -> scènes (IA) -> voix-off (ElevenLabs) -> composant Remotion (TSX) -> render MP4.
+// Pipeline : document -> scènes (IA) -> voix-off (service choisi) -> composant Remotion (TSX) -> render MP4.
 //
 // Ce module n'importe PAS `remotion` : il se contente de générer du code TSX qui, lui,
 // importe remotion. Le module reste donc importable même si remotion n'est pas installé.
@@ -8,7 +8,8 @@
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
-import { generateStudioScenes, generateTimedAudio, generateStudioTSX, STUDIO_PACKAGES } from './videoStudio.js';
+import { generateStudioScenes, normalizeScenes, generateTimedAudio, generateStudioTSX, STUDIO_PACKAGES } from './videoStudio.js';
+import { audioSeconds, isWav } from './audioDuration.js';
 
 const FPS = 30;
 const WIDTH = 1920;
@@ -203,10 +204,22 @@ export function stripHtml(html) {
   return String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-export function mp3ToFrames(filePath, fps = FPS, margin = FPS) {
-  const size = fs.statSync(filePath).size;
-  // Estimation de la durée à partir d'un débit de 128 kbps.
-  return Math.ceil((size / (128 * 1024 / 8)) * fps) + margin;
+/** Durée d'un son (MP3 ou WAV) en images, plus une marge. Fichier illisible : estimée à 128 kbps. */
+export function audioToFrames(audio, fps = FPS, margin = FPS) {
+  const seconds = audioSeconds(audio) || audio.length / (128 * 1024 / 8);
+  return Math.ceil(seconds * fps - 1e-6) + margin;
+}
+
+/** Extension du fichier selon son contenu réel. */
+export const audioExtension = (audio) => (isWav(audio) ? 'wav' : 'mp3');
+
+/** JSON écrit par l'IA, même entouré de texte ou d'un bloc ```json. */
+export function parseModelJson(content) {
+  const text = String(content || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  for (const candidate of [text, text.match(/\{[\s\S]*\}/)?.[0]]) {
+    try { if (candidate) return JSON.parse(candidate); } catch { /* essai suivant */ }
+  }
+  throw new Error('L’IA n’a pas répondu dans le bon format : réessayez, ou changez de modèle');
 }
 
 export function toPascalCase(slug) {
@@ -242,11 +255,7 @@ const LUCIDE_BY_ICON = {
 // ÉTAPE 1 — GÉNÉRATION DES SCÈNES (IA compatible OpenAI)
 // ============================================
 
-export async function generateScenes({ titre, description, apiKey, baseUrl, model }) {
-  if (!apiKey) throw new Error('Clé API IA manquante (AI_API_KEY)');
-
-  const url = `${(baseUrl || 'https://api.deepseek.com/v1').replace(/\/$/, '')}/chat/completions`;
-
+export async function generateScenes({ titre, description, writeText }) {
   const prompt = `Tu es un assistant qui crée des vidéos pédagogiques pour expliquer les fiches de paie à des travailleurs d'ESAT.
 
 TITRE : ${titre}
@@ -281,55 +290,26 @@ INTERDICTIONS STRICTES — ne jamais inclure :
 Répondre UNIQUEMENT en JSON valide sans markdown :
 {"scenes":[{"id":"scene1","titre":"Titre court","voix":"Texte voix-off complet.","ecran":"Idée clé courte","icone":"wallet","chiffre":512.31,"suffixe":"€"}]}`;
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model: model || 'deepseek-chat',
-      max_tokens: 1500,
-      temperature: 0.7,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-  });
+  const scenes = normalizeClassicScenes(parseModelJson(await writeText(prompt, { temperature: 0.7 })));
+  if (!scenes.length) throw new Error('Aucune scène générée par l\'IA');
+  return scenes;
+}
 
-  if (!response.ok) {
-    const txt = await response.text().catch(() => '');
-    throw new Error(`Erreur API IA (${response.status}): ${txt.slice(0, 300)}`);
-  }
-
-  const data = await response.json();
-  let content = data?.choices?.[0]?.message?.content?.trim();
-  if (!content) throw new Error('Réponse IA vide');
-
-  // Nettoyer un éventuel bloc markdown ```json ... ```
-  content = content.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-
-  let parsed;
-  try {
-    parsed = JSON.parse(content);
-  } catch {
-    const match = content.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error('Réponse IA non parsable en JSON');
-    parsed = JSON.parse(match[0]);
-  }
-
-  const scenes = parsed?.scenes;
-  if (!Array.isArray(scenes) || scenes.length === 0) {
-    throw new Error('Aucune scène générée par l\'IA');
-  }
-
-  return scenes.map((s, i) => {
-    const voix = String(s.voix || '').trim();
-    let ecran = String(s.ecran || '').trim();
+/** Scènes du moteur classique nettoyées, qu'elles viennent de l'IA ou de l'admin. */
+export function normalizeClassicScenes(raw) {
+  const scenes = Array.isArray(raw?.scenes) ? raw.scenes : [];
+  return scenes.slice(0, 8).map((s, i) => {
+    const voix = String(s?.voix || '').trim().slice(0, 1200);
+    let ecran = String(s?.ecran || '').trim().slice(0, 120);
     // Repli : si l'IA n'a pas fourni de texte court, prendre le titre ou la 1re phrase tronquée
     if (!ecran) ecran = String(s.titre || voix).split(/[.!?\n]/)[0].trim().slice(0, 70);
-    const icone = ALLOWED_ICONS.includes(String(s.icone)) ? String(s.icone) : 'info';
-    const chiffre = (typeof s.chiffre === 'number' && Number.isFinite(s.chiffre)) ? s.chiffre : null;
-    const suffixe = chiffre !== null ? String(s.suffixe || '') : '';
+    const icone = ALLOWED_ICONS.includes(String(s?.icone)) ? String(s.icone) : 'info';
+    const chiffre = (typeof s?.chiffre === 'number' && Number.isFinite(s.chiffre)) ? s.chiffre : null;
+    const suffixe = chiffre !== null ? String(s.suffixe || '').slice(0, 12) : '';
     const decimals = chiffre !== null && !Number.isInteger(chiffre) ? 2 : 0;
     return {
-      id: slugify(s.id || `scene${i + 1}`),
-      titre: String(s.titre || `Scène ${i + 1}`),
+      id: `scene${i + 1}`,
+      titre: String(s?.titre || `Scène ${i + 1}`).slice(0, 80),
       voix,
       ecran,
       icone,
@@ -344,34 +324,16 @@ Répondre UNIQUEMENT en JSON valide sans markdown :
 // ÉTAPE 2 — GÉNÉRATION AUDIO (ElevenLabs)
 // ============================================
 
-export async function generateAudio({ scenes, slug, apiKey, voiceId, audioDir }) {
-  if (!apiKey) throw new Error('Clé API ElevenLabs manquante (ELEVENLABS_API_KEY)');
+export async function generateAudio({ scenes, slug, speak, audioDir }) {
   fs.mkdirSync(audioDir, { recursive: true });
-
-  const voice = voiceId || 'O31r762Gb3WFygrEOGh0';
   const results = [];
 
   for (const scene of scenes) {
-    const filename = `${slug}_${scene.id}.mp3`;
+    const { audio } = await speak(scene.voix);
+    const filename = `${slug}_${scene.id}.${audioExtension(audio)}`;
     const filepath = path.join(audioDir, filename);
-
-    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}`, {
-      method: 'POST',
-      headers: { 'xi-api-key': apiKey, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: scene.voix,
-        model_id: 'eleven_multilingual_v2',
-        voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0.3, use_speaker_boost: true },
-      }),
-    });
-
-    if (!res.ok) {
-      const txt = await res.text().catch(() => '');
-      throw new Error(`Erreur ElevenLabs (${res.status}): ${txt.slice(0, 300)}`);
-    }
-
-    fs.writeFileSync(filepath, Buffer.from(await res.arrayBuffer()));
-    results.push({ ...scene, filename, filepath, frames: mp3ToFrames(filepath) });
+    fs.writeFileSync(filepath, audio);
+    results.push({ ...scene, filename, filepath, frames: audioToFrames(audio) });
   }
 
   return results;
@@ -817,6 +779,15 @@ export function renderCommand({ componentName, slug, dataDir, quality = 'high' }
   };
 }
 
+/**
+ * Programme à lancer : Remotion directement avec Node. Sans passer par npx, introuvable
+ * sous Windows sans shell, et dont l'arrêt laissait le vrai rendu continuer.
+ */
+function remotionProgram(projectRoot, args) {
+  const cli = path.join(projectRoot, 'node_modules', '@remotion', 'cli', 'remotion-cli.js');
+  return fs.existsSync(cli) ? [process.execPath, [cli, ...args.slice(1)]] : ['npx', args];
+}
+
 // Render asynchrone (NE JAMAIS bloquer la boucle d'événements Node : le serveur
 // sert aussi le frontend). Timeout pour éviter tout gel permanent si Chromium
 // ne se lance pas.
@@ -825,7 +796,8 @@ export function renderVideo({ componentName, slug, projectRoot, dataDir = path.j
     const { args, output } = renderCommand({ componentName, slug, dataDir, quality });
     fs.mkdirSync(path.dirname(output), { recursive: true });
 
-    const proc = spawn('npx', args, { cwd: projectRoot });
+    const [program, programArgs] = remotionProgram(projectRoot, args);
+    const proc = spawn(program, programArgs, { cwd: projectRoot });
     let stderr = '';
     let settled = false;
 
@@ -873,7 +845,20 @@ export function renderVideo({ componentName, slug, projectRoot, dataDir = path.j
  * @param {string} [params.dataDir]   Dossier des données (DATA_DIR) ; data/ du projet par défaut
  * @returns {Promise<{ videoUrl: string, slug: string }>}
  */
-export async function generateVideoForDocument({ doc, getSetting, send, projectRoot, dataDir = path.join(projectRoot, 'data'), theme, accentColor, quality, bg, engine, format, captions, mascot, transitions }) {
+/** Moteur choisi : celui de la demande, sinon le réglage, sinon « Studio 2027 ». */
+const engineOf = (engine, getSetting) => (['studio', 'classique'].includes(engine) ? engine : getSetting('VIDEO_ENGINE') || 'studio');
+
+/** Texte d'une vidéo (scènes et voix-off), écrit par l'IA à partir de l'explication. */
+export async function writeVideoScript({ doc, getSetting, ai, engine }) {
+  const source = { titre: doc.title || 'Document', description: stripHtml(doc.description), writeText: ai.writeText };
+  return engineOf(engine, getSetting) === 'studio' ? generateStudioScenes(source) : generateScenes(source);
+}
+
+/**
+ * Vidéo d'une explication. `ai` : { writeText, speak } (server/videoAi.js). `script` :
+ * scènes relues par l'admin ; sans elles, l'IA écrit le texte.
+ */
+export async function generateVideoForDocument({ doc, getSetting, ai, script, send, projectRoot, dataDir = path.join(projectRoot, 'data'), theme, accentColor, quality, bg, engine, format, captions, mascot, transitions }) {
   const videosCodeDir = path.join(projectRoot, 'src', 'videos');
   const rootPath = path.join(projectRoot, 'src', 'Root.tsx');
   const audioDir = path.join(dataDir, 'audio');
@@ -904,28 +889,32 @@ export async function generateVideoForDocument({ doc, getSetting, send, projectR
   }
 
   const titre = doc.title || 'Document';
-  const description = stripHtml(doc.description);
   const slug = `${slugify(titre)}_${slugify(String(doc.id)).slice(0, 8)}`;
 
   send('fetch', `Document "${titre}" récupéré`, 10);
 
   // Moteur « Studio 2027 » (par défaut) : Cleary animé, sous-titres, transitions, format vertical.
-  const videoEngine = engine || getSetting('VIDEO_ENGINE') || 'studio';
+  const videoEngine = engineOf(engine, getSetting);
+  /** Scènes relues par l'admin si elles sont là, sinon écrites par l'IA. */
+  const scenesFor = async (normalize) => {
+    if (!script) {
+      send('ai', 'Écriture du texte avec l’IA...', 20);
+      return writeVideoScript({ doc, getSetting, ai, engine: videoEngine });
+    }
+    const reviewed = normalize({ scenes: script });
+    if (!reviewed.length) throw new Error('Le texte relu est vide');
+    return reviewed;
+  };
   if (videoEngine === 'studio') {
     const missing = STUDIO_PACKAGES.filter(p => !fs.existsSync(path.join(projectRoot, 'node_modules', ...p.split('/'))));
     if (missing.length) {
       throw new Error(`Il manque ${missing.join(', ')} : cliquez sur « Mettre à jour Remotion » avant de générer.`);
     }
     const flag = (v, key) => (v === undefined ? getSetting(key) !== '0' : Boolean(v));
-    send('ai', 'Écriture des scènes avec l’IA...', 20);
-    const scenes = await generateStudioScenes({
-      titre, description, apiKey: getSetting('AI_API_KEY'), baseUrl: getSetting('AI_API_BASE_URL'), model: getSetting('AI_MODEL'),
-    });
-    send('ai', `${scenes.length} scènes écrites`, 35);
+    const scenes = await scenesFor(normalizeScenes);
+    send('ai', `${scenes.length} scènes prêtes`, 35);
     send('audio', 'Voix-off et minutage des mots...', 40);
-    const timed = await generateTimedAudio({
-      scenes, slug, apiKey: getSetting('ELEVENLABS_API_KEY'), voiceId: getSetting('ELEVENLABS_VOICE_ID'), audioDir,
-    });
+    const timed = await generateTimedAudio({ scenes, slug, speak: ai.speak, audioDir });
     send('audio', 'Voix-off prête', 60);
     send('tsx', 'Mise en scène...', 65);
     const { componentName } = generateStudioTSX({
@@ -946,26 +935,13 @@ export async function generateVideoForDocument({ doc, getSetting, send, projectR
     return { videoUrl: `/data/videos/${slug}.mp4`, slug };
   }
 
-  // Étape 1 — Scènes via IA
-  send('ai', 'Génération des scènes avec IA...', 20);
-  const scenes = await generateScenes({
-    titre,
-    description,
-    apiKey: getSetting('AI_API_KEY'),
-    baseUrl: getSetting('AI_API_BASE_URL'),
-    model: getSetting('AI_MODEL'),
-  });
-  send('ai', `${scenes.length} scènes générées`, 35);
+  // Étape 1 — Scènes
+  const scenes = await scenesFor(normalizeClassicScenes);
+  send('ai', `${scenes.length} scènes prêtes`, 35);
 
-  // Étape 2 — Audio via ElevenLabs
+  // Étape 2 — Voix-off
   send('audio', 'Génération de la voix-off...', 40);
-  const scenesWithAudio = await generateAudio({
-    scenes,
-    slug,
-    apiKey: getSetting('ELEVENLABS_API_KEY'),
-    voiceId: getSetting('ELEVENLABS_VOICE_ID'),
-    audioDir,
-  });
+  const scenesWithAudio = await generateAudio({ scenes, slug, speak: ai.speak, audioDir });
   send('audio', 'Fichiers audio créés', 60);
 
   // Étape 3 — Composant TSX + Root.tsx

@@ -175,11 +175,12 @@ export function InfoBlockView({ block, animate = true }: { block: InfoBlock; ani
       style={{ ...look.css, animationDelay: animate && style.delay ? `${style.delay}ms` : undefined }}
     >
       {block.title && block.type !== 'divider' && (
-        <h3 className={`font-block-${style.titleFont || 'fredoka'} font-semibold text-[1.35em] leading-tight mb-3 flex items-center gap-2 ${style.align === 'center' ? 'justify-center' : style.align === 'right' ? 'justify-end' : ''}`}>
+        <h3 className={`font-block-${style.titleFont || 'fredoka'} font-semibold text-[1.35em] leading-tight ${block.subtitle ? 'mb-1' : 'mb-3'} flex items-center gap-2 ${style.align === 'center' ? 'justify-center' : style.align === 'right' ? 'justify-end' : ''}`}>
           {style.emoji && <span aria-hidden="true">{style.emoji}</span>}
           {block.title}
         </h3>
       )}
+      {block.subtitle && block.type !== 'divider' && <p className="mb-3 opacity-80 leading-snug whitespace-pre-line">{block.subtitle}</p>}
       <BlockBody block={block} />
     </div>
   );

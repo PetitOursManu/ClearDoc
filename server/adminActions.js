@@ -14,6 +14,7 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { sanitizeRichHtml } from './security.js';
 import { isUploadedImage, uploadName } from './uploads.js';
+import { cleanPeriod, isShown, ScheduleError } from './schedule.js';
 import { STUDIO_PACKAGES } from '../services/videoStudio.js';
 
 export class AdminActionError extends Error {
@@ -56,7 +57,10 @@ const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 const uploadPath = (v) => (typeof v === 'string' && /^\/uploads\/[A-Za-z0-9._-]+$/.test(v) ? v : null);
 const ACCESS_CODE = /^[\p{L}\p{N} _-]{4,64}$/u;
 
-/** Structure telle que la voit l'interface ; le code d'accès seulement si `withCode`. */
+/**
+ * Structure telle que la voit l'interface. `withCode` (vue admin) : avec le code d'accès
+ * et les dates de l'image ; sinon l'image n'apparaît que pendant sa période.
+ */
 export function parseCompany(row, { withCode = false } = {}) {
   if (!row) return null;
   return {
@@ -65,11 +69,11 @@ export function parseCompany(row, { withCode = false } = {}) {
     description: row.description || '',
     color: row.color || null,
     logoUrl: row.logo_path || null,
-    imageUrl: isUploadedImage(row.image_path) ? row.image_path : null,
+    imageUrl: isUploadedImage(row.image_path) && (withCode || isShown(row.image_from, row.image_until)) ? row.image_path : null,
     visibility: row.visibility === 'code' && row.access_code ? 'code' : 'public',
     sortOrder: row.sort_order || 0,
     created_at: row.created_at,
-    ...(withCode ? { accessCode: row.access_code || '' } : {}),
+    ...(withCode ? { accessCode: row.access_code || '', imageFrom: row.image_from || null, imageUntil: row.image_until || null } : {}),
   };
 }
 
@@ -317,7 +321,7 @@ export function createAdminActions(o) {
 
   /**
    * Présentation et accès d'une structure. Champs : name, description, color (#rrggbb),
-   * logoUrl et imageUrl (/uploads/…), visibility ('public' | 'code'), accessCode, sortOrder.
+   * logoUrl et imageUrl (/uploads/…), imageFrom et imageUntil (période d'affichage), visibility ('public' | 'code'), accessCode, sortOrder.
    * Un nouveau code d'accès referme l'accès des visiteurs qui avaient l'ancien.
    */
   function updateCompany(id, fields = {}) {
@@ -340,6 +344,17 @@ export function createAdminActions(o) {
       if (fields.imageUrl && !isUploadedImage(fields.imageUrl)) fail(400, 'company_image_invalid', 'Image invalide : envoyez une image JPG, PNG, GIF ou WebP');
       next.image_path = fields.imageUrl || null;
     }
+    if (fields.imageFrom !== undefined || fields.imageUntil !== undefined) {
+      try {
+        const period = cleanPeriod(fields.imageFrom !== undefined ? fields.imageFrom : existing.image_from,
+          fields.imageUntil !== undefined ? fields.imageUntil : existing.image_until);
+        next.image_from = period.from;
+        next.image_until = period.until;
+      } catch (err) {
+        if (err instanceof ScheduleError) fail(400, 'company_image_period_invalid', err.message);
+        throw err;
+      }
+    }
     if (fields.sortOrder !== undefined) next.sort_order = Number.isFinite(+fields.sortOrder) ? Math.trunc(+fields.sortOrder) : 0;
     if (fields.accessCode !== undefined) {
       const code = String(fields.accessCode || '').trim();
@@ -358,9 +373,9 @@ export function createAdminActions(o) {
     if (next.visibility === 'code' && !next.access_code) {
       fail(400, 'company_code_required', 'Choisissez un code d\'accès pour protéger cette structure');
     }
-    db.prepare(`UPDATE companies SET name = ?, description = ?, color = ?, logo_path = ?, image_path = ?, visibility = ?,
+    db.prepare(`UPDATE companies SET name = ?, description = ?, color = ?, logo_path = ?, image_path = ?, image_from = ?, image_until = ?, visibility = ?,
                 access_code = ?, access_version = ?, sort_order = ? WHERE id = ?`)
-      .run(next.name, next.description || '', next.color, next.logo_path, next.image_path, next.visibility,
+      .run(next.name, next.description || '', next.color, next.logo_path, next.image_path, next.image_from, next.image_until, next.visibility,
         next.access_code, next.access_version || 0, next.sort_order || 0, id);
     return companyRow(id);
   }

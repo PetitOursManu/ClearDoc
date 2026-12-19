@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Building2, ExternalLink, FileText, Loader2, Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SiteLayout, StructureCards, structureTint } from '@/components/site/SiteLayout';
@@ -7,6 +7,7 @@ import { InfoBlockView, blockSpan } from '@/components/InfoBlockView';
 import { Cleary } from '@/components/Cleary';
 import { ClearDocLogo } from '@/components/ClearDocLogo';
 import { useStructure } from '@/contexts/StructureContext';
+import { useRefreshAt } from '@/hooks/useRefreshAt';
 import { getInfoBlocks, getPdfFiles, InfoBlock } from '@/config/apiConfig';
 
 interface PdfFile { id: string; name: string; filename: string; }
@@ -32,22 +33,35 @@ export function InfoPage() {
   const [locked, setLocked] = useState(false);
   const [loading, setLoading] = useState(true);
   const [unlocking, setUnlocking] = useState<string | null>(null);
+  const [nextChange, setNextChange] = useState<string | null>(null);
+
+  const showBlocks = useCallback((b: Awaited<ReturnType<typeof getInfoBlocks>>) => {
+    setOwn(b.own);
+    setCommon(b.common);
+    setLocked(Boolean(b.locked));
+    setNextChange(b.nextChange ?? null);
+  }, []);
+
+  // Bloc programmé : la page ouverte se met à jour à l'heure prévue, sans se recharger.
+  const current = useRef(selectedId);
+  current.current = selectedId;
+  useRefreshAt(nextChange, () => {
+    getInfoBlocks(selectedId).then(b => { if (current.current === selectedId) showBlocks(b); }).catch(() => {});
+  });
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     Promise.all([
-      getInfoBlocks(selectedId).catch(() => ({ common: [], own: [], locked: false })),
+      getInfoBlocks(selectedId).catch(() => ({ common: [], own: [], locked: false, nextChange: null })),
       selectedId ? getPdfFiles(selectedId).then(d => d?.pdfs ?? []).catch(() => []) : Promise.resolve([]),
     ]).then(([b, p]) => {
       if (cancelled) return;
-      setOwn(b.own);
-      setCommon(b.common);
-      setLocked(Boolean(b.locked));
+      showBlocks(b);
       setPdfs(p);
     }).finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [selectedId, accessVersion]);
+  }, [selectedId, accessVersion, showBlocks]);
 
   const tint = selected ? structureTint(selected, structures.findIndex(s => s.id === selected.id)) : '#FFD9BF';
 

@@ -1,22 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle, ArrowDown, ArrowUp, Eye, EyeOff, FileText, Image as ImageIcon, Link2, Loader2, Lock, MessageSquareWarning,
+  AlertCircle, ArrowDown, ArrowUp, CalendarClock, Eye, EyeOff, FileText, Image as ImageIcon, Link2, Loader2, Lock, MessageSquareWarning,
   MousePointerClick, Minus, Pencil, Plus, Trash2, Type, UserRound, Upload,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { AdminPageHeader } from '@/components/admin/AdminLayout';
+import { PeriodField } from '@/components/admin/PeriodField';
 import { DialogError } from '@/components/DialogError';
 import { RichTextEditor } from '@/components/RichTextEditor';
 import { InfoBlockView, blockSpan } from '@/components/InfoBlockView';
 import { useAuth } from '@/contexts/AuthContext';
+import { describePeriod, periodState } from '@/lib/schedule';
 import {
   createInfoBlock, deleteInfoBlock, getAdminCompanies, getAdminInfoBlocks, reorderInfoBlocks, updateInfoBlock, uploadImage,
   InfoBlock, InfoBlockStyle, InfoBlockType, Structure,
@@ -296,9 +299,9 @@ export function AdminInfoBlocks() {
     setAdding(false);
     setError(null);
     setDraft({
-      id: '', structureId: scopeId, type, title: type === 'divider' ? '' : typeLabel(type),
+      id: '', structureId: scopeId, type, title: type === 'divider' ? '' : typeLabel(type), subtitle: '',
       content: { ...DEFAULT_CONTENT[type] }, style: { ...DEFAULT_STYLE, background: type === 'divider' ? 'none' : 'card' },
-      visible: true, sortOrder: list.length,
+      visible: true, showFrom: null, showUntil: null, sortOrder: list.length,
     });
   };
 
@@ -307,11 +310,13 @@ export function AdminInfoBlocks() {
     setSaving(true);
     setError(null);
     try {
+      const { title, subtitle, content, style, visible, showFrom, showUntil } = draft;
+      const fields = { title, subtitle, content, style, visible, showFrom, showUntil };
       if (!draft.id) {
-        const created = await createInfoBlock({ structureId: scopeId, type: draft.type, title: draft.title, content: draft.content, style: draft.style, visible: draft.visible });
+        const created = await createInfoBlock({ structureId: scopeId, type: draft.type, ...fields });
         setBlocks(prev => [...prev, { ...created, editable: true }]);
       } else {
-        const saved = await updateInfoBlock(draft.id, { title: draft.title, content: draft.content, style: draft.style, visible: draft.visible });
+        const saved = await updateInfoBlock(draft.id, fields);
         setBlocks(prev => prev.map(b => (b.id === saved.id ? { ...saved, editable: true } : b)));
       }
       setDraft(null);
@@ -378,12 +383,21 @@ export function AdminInfoBlocks() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-6 gap-4">
-          {list.map((b, i) => (
+          {list.map((b, i) => {
+            const period = { from: b.showFrom ?? null, until: b.showUntil ?? null };
+            const state = periodState(period);
+            return (
             <div key={b.id} className={`${blockSpan(b.style.width)} relative group`}>
-              <div className={b.visible ? '' : 'opacity-50'}><InfoBlockView block={b} animate={false} /></div>
+              <div className={b.visible && (state === 'always' || state === 'shown') ? '' : 'opacity-50'}><InfoBlockView block={b} animate={false} /></div>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <span className="text-xs rounded-full bg-muted px-2 py-0.5">{typeLabel(b.type)}</span>
                 {!b.visible && <span className="text-xs rounded-full bg-muted px-2 py-0.5">masqué</span>}
+                {state !== 'always' && (
+                  <span className="inline-flex items-center gap-1 text-xs rounded-full bg-muted px-2 py-0.5">
+                    <CalendarClock className="h-3 w-3" aria-hidden="true" />
+                    {{ upcoming: 'à venir', shown: 'affiché', ended: 'terminé' }[state]} : {describePeriod(period)}
+                  </span>
+                )}
                 {editable ? (
                   <span className="ml-auto flex gap-1">
                     <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Monter"><ArrowUp className="h-4 w-4" /></Button>
@@ -395,7 +409,8 @@ export function AdminInfoBlocks() {
                 ) : <Lock className="h-4 w-4 ml-auto text-muted-foreground" aria-label="lecture seule" />}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -428,7 +443,12 @@ export function AdminInfoBlocks() {
               <div className="grid lg:grid-cols-2 gap-6">
                 <div className="space-y-4 min-w-0">
                   {draft.type !== 'divider' && (
-                    <Field label="Titre" htmlFor="blk-title"><Input id="blk-title" value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} maxLength={160} /></Field>
+                    <>
+                      <Field label="Titre" htmlFor="blk-title"><Input id="blk-title" value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} maxLength={160} /></Field>
+                      <Field label="Petite description sous le titre (facultatif)" htmlFor="blk-subtitle">
+                        <Textarea id="blk-subtitle" rows={2} value={draft.subtitle} onChange={e => setDraft({ ...draft, subtitle: e.target.value })} maxLength={300} />
+                      </Field>
+                    </>
                   )}
                   <Tabs defaultValue="content">
                     <TabsList>
@@ -446,6 +466,10 @@ export function AdminInfoBlocks() {
                     <Switch id="blk-visible" checked={draft.visible} onCheckedChange={v => setDraft({ ...draft, visible: v })} />
                     <Label htmlFor="blk-visible">Visible sur le site</Label>
                   </div>
+                  {draft.visible && (
+                    <PeriodField id="blk-period" label="Programmer l’affichage" value={{ from: draft.showFrom ?? null, until: draft.showUntil ?? null }}
+                      onChange={p => setDraft({ ...draft, showFrom: p.from, showUntil: p.until })} />
+                  )}
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center justify-between mb-2">
