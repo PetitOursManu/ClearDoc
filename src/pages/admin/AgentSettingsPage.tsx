@@ -158,6 +158,19 @@ export function AgentSettingsPage() {
               <Input id="ag-max" type="number" min={100} max={2000} value={draft.maxTokens} onChange={e => set('maxTokens', Number(e.target.value))} />
             </Field>
           </div>
+          {draft.provider !== 'anthropic' && (
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <Label htmlFor="ag-thinking">Réflexion avant de répondre</Label>
+                <p id="ag-thinking-help" className="text-xs text-muted-foreground">
+                  {draft.provider === 'openrouter'
+                    ? 'Coupée : réponses plus rapides et moins chères (conseillé). Activée : le modèle réfléchit d’abord, et ClearDoc lui laisse plus de place.'
+                    : 'À activer si le modèle choisi réfléchit avant de répondre : ClearDoc lui laisse plus de place. Avec ce fournisseur, ClearDoc ne peut pas couper la réflexion.'}
+                </p>
+              </div>
+              <Switch id="ag-thinking" aria-describedby="ag-thinking-help" checked={draft.thinking} onCheckedChange={v => set('thinking', v)} />
+            </div>
+          )}
         </section>
 
         <section className={SECTION}>

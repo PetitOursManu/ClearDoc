@@ -19,7 +19,7 @@ import { migrateKosmyBoard } from '../server/kosmyBoard.js';
 import { migrateStructures, createStructureAccess } from '../server/structures.js';
 import { migrateInfoBlocks, createInfoBlocks } from '../server/infoBlocks.js';
 import { createAgentRouter, IP_FACTOR, UNKNOWN_ANSWER } from '../server/routes/agent.js';
-import { isWebModel, retrieve, tokens, saveAgentSettings, readAgentSettings, AgentError } from '../server/agent.js';
+import { isWebModel, retrieve, tokens, saveAgentSettings, readAgentSettings, AgentError, THINKING_ROOM } from '../server/agent.js';
 
 const SECRET = 'test-secret-for-cleardoc-agent-0123456789';
 const PASSWORD = 'phrase de passe solide';
@@ -36,8 +36,11 @@ function startProvider() {
   const upload = multer({ storage: multer.memoryStorage() });
   ex.post('/v1/chat/completions', (req, res) => {
     p.requests.push({ kind: 'openai', headers: req.headers, body: req.body });
-    if (p.status !== 200) return res.status(p.status).json({ error: { message: 'quota' } });
-    res.json({ choices: [{ message: { role: 'assistant', content: p.reply } }] });
+    if (p.status !== 200) return res.status(p.status).json({ error: { message: p.error || 'quota' } });
+    if (p.alwaysThinks && req.body.reasoning?.enabled === false) {
+      return res.status(400).json({ error: { message: 'Reasoning is mandatory for this endpoint and cannot be disabled.' } });
+    }
+    res.json({ choices: [{ message: { role: 'assistant', content: p.reply }, finish_reason: p.finishReason || 'stop' }] });
   });
   ex.post('/anthropic/v1/messages', (req, res) => {
     p.requests.push({ kind: 'anthropic', headers: req.headers, body: req.body });
@@ -103,7 +106,7 @@ async function login(username) {
 }
 
 function configure(extra = {}) {
-  saveAgentSettings(db, { enabled: true, provider: 'custom', baseUrl: `${provider.base}/v1`, model: 'test-model', perHour: 50, perDay: 500, ...extra }, (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v));
+  saveAgentSettings(db, { enabled: true, provider: 'custom', baseUrl: `${provider.base}/v1`, model: 'test-model', thinking: false, perHour: 50, perDay: 500, ...extra }, (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v));
   db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('AGENT_API_KEY', 'sk-test-agent')").run();
 }
 
@@ -113,6 +116,7 @@ beforeEach(() => {
   provider.requests = [];
   provider.reply = 'Le salaire de base est le montant prévu par votre contrat.';
   provider.status = 200;
+  Object.assign(provider, { error: undefined, alwaysThinks: false, finishReason: undefined, stopReason: undefined });
   db.prepare("DELETE FROM login_throttle WHERE key LIKE 'agent:%'").run();
   configure();
 });
@@ -252,9 +256,79 @@ describe('discussion', () => {
     provider.stopReason = 'max_tokens';
     provider.reply = '';
     const r = await call('/api/agent/chat', { method: 'POST', body: { message: 'salaire de base' } });
-    provider.stopReason = undefined;
     assert.equal(r.status, 502);
     assert.match((await r.json()).error, /coupée/);
+  });
+});
+
+describe('réflexion du modèle', () => {
+  const ask = () => call('/api/agent/chat', { method: 'POST', body: { message: 'salaire de base' } });
+  const openrouter = (extra = {}) => configure({ provider: 'openrouter', model: 'deepseek/deepseek-v4-flash-0731', ...extra });
+
+  test('OpenRouter : coupée au départ, sans changer la longueur maximale', async () => {
+    openrouter();
+    assert.equal((await (await ask()).json()).mood, 'talk');
+    const { body } = provider.requests[0];
+    assert.deepEqual(body.reasoning, { enabled: false });
+    assert.equal(body.max_tokens, readAgentSettings(db).maxTokens);
+  });
+
+  test('OpenRouter : activée, avec plus de place', async () => {
+    openrouter({ thinking: true });
+    await ask();
+    const { body } = provider.requests[0];
+    assert.deepEqual(body.reasoning, { enabled: true });
+    assert.equal(body.max_tokens, readAgentSettings(db).maxTokens + THINKING_ROOM);
+  });
+
+  test('OpenRouter : un modèle qui réfléchit toujours répond quand même', async () => {
+    openrouter({ model: 'z-ai/glm-5.3' });
+    provider.alwaysThinks = true;
+    const r = await ask();
+    assert.equal(r.status, 200);
+    assert.equal((await r.json()).mood, 'talk');
+    assert.equal(provider.requests.length, 2);
+    assert.equal(provider.requests[1].body.reasoning, undefined);
+    assert.ok(provider.requests[1].body.max_tokens > THINKING_ROOM);
+  });
+
+  test('OpenRouter : une autre erreur 400 n’est pas renvoyée une deuxième fois', async () => {
+    openrouter();
+    Object.assign(provider, { status: 400, error: 'model not found' });
+    assert.equal((await ask()).status, 502);
+    assert.equal(provider.requests.length, 1);
+  });
+
+  test('autres services : jamais d’option qu’ils pourraient refuser, mais plus de place si activée', async () => {
+    await ask();
+    assert.equal('reasoning' in provider.requests[0].body, false);
+    assert.equal(provider.requests[0].body.max_tokens, readAgentSettings(db).maxTokens);
+    configure({ thinking: true });
+    await ask();
+    assert.equal('reasoning' in provider.requests[1].body, false);
+    assert.equal(provider.requests[1].body.max_tokens, readAgentSettings(db).maxTokens + THINKING_ROOM);
+  });
+
+  test('toute la place prise par la réflexion : une erreur, pas « je ne trouve pas »', async () => {
+    const cookie = await login('chef');
+    for (const reply of ['', null, '<think>Voyons, le salaire de base']) {
+      openrouter();
+      Object.assign(provider, { reply, finishReason: 'length' });
+      const r = await ask();
+      assert.equal(r.status, 502);
+      const { error } = await r.json();
+      assert.match(error, /coupée/);
+      assert.doesNotMatch(error, /Réflexion|modèle/, 'le conseil est pour l’admin, pas pour le visiteur');
+      const admin = await call('/api/admin/agent/test', { method: 'POST', cookie, body: { question: 'salaire de base' } });
+      assert.match((await admin.json()).error, /Activez « Réflexion avant de répondre »/);
+    }
+  });
+
+  test('réflexion laissée dans le texte : jamais montrée, et INCONNU reste reconnu', async () => {
+    provider.reply = '<think>Je cherche…</think>\n\nC’est le montant de votre contrat.';
+    assert.equal((await (await ask()).json()).answer, 'C’est le montant de votre contrat.');
+    provider.reply = '<think>Rien dans les extraits.</think>INCONNU';
+    assert.equal((await (await ask()).json()).answer, UNKNOWN_ANSWER);
   });
 });
 

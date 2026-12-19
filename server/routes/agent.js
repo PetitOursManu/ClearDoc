@@ -54,8 +54,8 @@ export function createAgentRouter({ db, getSetting, setSetting, sessions, access
     const settings = readAgentSettings(db);
     return { settings, ok: agentReady(settings, getSetting) && readSiteSettings(db).showAgent };
   };
-  const fail = (res, err) => {
-    if (err instanceof AgentError) return res.status(err.status).json({ error: err.message });
+  const fail = (res, err, { visitor = false } = {}) => {
+    if (err instanceof AgentError) return res.status(err.status).json({ error: visitor ? err.publicMessage : err.message });
     console.error('[agent]', err);
     res.status(500).json({ error: 'Erreur interne du serveur' });
   };
@@ -158,7 +158,7 @@ export function createAgentRouter({ db, getSetting, setSetting, sessions, access
         structureName: visible ? company.name : null,
       });
       res.json({ answer: result.answer, mood: result.mood, sources: result.sources });
-    } catch (err) { fail(res, err); }
+    } catch (err) { fail(res, err, { visitor: true }); }
   });
 
   router.post('/api/agent/transcribe', (req, res) => {
