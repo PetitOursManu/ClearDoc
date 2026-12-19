@@ -14,6 +14,7 @@
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import { ACCOUNT_ROLES, isActive, isFullAdmin, roleOf } from './accounts.js';
+import { createCounter, visitorId } from './visitor.js';
 
 export const VISIBILITY = Object.freeze({ PUBLIC: 'public', CODE: 'code' });
 
@@ -22,7 +23,14 @@ export const ACCESS_COOKIE = 'cdStructures';
 const ACCESS_AUDIENCE = 'cleardoc-structure-access';
 export const ACCESS_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-export const CODE_THROTTLE = Object.freeze({ max: 10, windowMs: 15 * 60 * 1000, blockMs: 15 * 60 * 1000 });
+/**
+ * Essais de code, pour chaque structure : `max` par navigateur, `ipMax` par adresse
+ * IP (souvent partagée par tout un établissement), puis blocage.
+ */
+export const CODE_THROTTLE = Object.freeze({ max: 10, ipMax: 50, windowMs: 15 * 60 * 1000, blockMs: 15 * 60 * 1000 });
+
+/** Marque (payslip_settings) : l'ancienne fiche unique a été convertie en fiche par défaut. */
+const CONVERTED_KEY = 'converted_to_models';
 
 /* ============================================================
  * Base de données
@@ -78,7 +86,10 @@ export function migrateStructures(db) {
       ? db.prepare("SELECT value FROM payslip_settings WHERE key = 'model_image_path'").get()?.value || null
       : null;
     const hasDefault = db.prepare('SELECT COUNT(*) AS n FROM payslip_models WHERE structure_id IS NULL').get().n > 0;
-    if ((orphanZones > 0 || oldImage) && !hasDefault) {
+    // Une seule fois : une fiche par défaut supprimée ensuite ne doit pas revenir au redémarrage.
+    const settings = tableExists(db, 'payslip_settings');
+    const done = settings && Boolean(db.prepare('SELECT 1 FROM payslip_settings WHERE key = ?').get(CONVERTED_KEY));
+    if ((orphanZones > 0 || (oldImage && !done)) && !hasDefault) {
       const id = uuidv4();
       db.transaction(() => {
         db.prepare('INSERT INTO payslip_models (id, structure_id, name, image_path, sort_order) VALUES (?, NULL, ?, ?, 0)')
@@ -89,6 +100,7 @@ export function migrateStructures(db) {
       const first = db.prepare('SELECT id FROM payslip_models WHERE structure_id IS NULL ORDER BY sort_order, created_at LIMIT 1').get();
       db.prepare('UPDATE payslip_zones SET model_id = ? WHERE model_id IS NULL').run(first.id);
     }
+    if (settings && !done) db.prepare("INSERT INTO payslip_settings (key, value) VALUES (?, '1')").run(CONVERTED_KEY);
   }
 }
 
@@ -183,30 +195,25 @@ export function createStructureAccess({ db, jwtSecret, secure = process.env.NODE
     });
   }
 
-  /** Limite des essais de code par adresse IP (table login_throttle). */
-  function codeBlocked(req) {
-    const key = `code:${req.ip || ''}`;
-    const t = now();
-    const row = db.prepare('SELECT * FROM login_throttle WHERE key = ?').get(key);
-    if (!row) return false;
-    if (row.blocked_until && row.blocked_until > t) return true;
-    if (row.blocked_until || row.first_at + CODE_THROTTLE.windowMs <= t) {
-      db.prepare('DELETE FROM login_throttle WHERE key = ?').run(key);
-    }
-    return false;
+  const counter = createCounter(db, now);
+  const ipKey = (req, companyId) => `code:${companyId}:ip:${req.ip || ''}`;
+  const browserKey = (req, res, companyId) => `code:${companyId}:v:${visitorId(req, res, { secure })}`;
+
+  /** Trop d'essais ratés pour cette structure, depuis ce navigateur ou cette adresse ? */
+  function codeBlocked(req, res, companyId) {
+    const { max, ipMax, windowMs } = CODE_THROTTLE;
+    return counter.reached(ipKey(req, companyId), ipMax, windowMs)
+      || counter.reached(browserKey(req, res, companyId), max, windowMs);
   }
 
-  function codeFailed(req) {
-    const key = `code:${req.ip || ''}`;
-    const t = now();
-    const row = db.prepare('SELECT * FROM login_throttle WHERE key = ?').get(key);
-    const fresh = !row || row.first_at + CODE_THROTTLE.windowMs <= t;
-    const count = fresh ? 1 : row.count + 1;
-    db.prepare(`INSERT INTO login_throttle (key, count, first_at, blocked_until) VALUES (?, ?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET count = excluded.count, first_at = excluded.first_at,
-                blocked_until = excluded.blocked_until`)
-      .run(key, count, fresh ? t : row.first_at, count >= CODE_THROTTLE.max ? t + CODE_THROTTLE.blockMs : null);
+  function codeFailed(req, res, companyId) {
+    const { max, ipMax, windowMs, blockMs } = CODE_THROTTLE;
+    counter.add(ipKey(req, companyId), ipMax, windowMs, blockMs);
+    counter.add(browserKey(req, res, companyId), max, windowMs, blockMs);
   }
 
-  return { unlockedMap, canView, grant, codeBlocked, codeFailed };
+  /** Bon code : les essais ratés de ce navigateur sont oubliés. */
+  const codeAccepted = (req, res, companyId) => counter.clear(browserKey(req, res, companyId));
+
+  return { unlockedMap, canView, grant, codeBlocked, codeFailed, codeAccepted };
 }

@@ -26,12 +26,16 @@ interface PdfFile { id: string; name: string; filename: string; structure_id: st
 const COMMON = '__common__';
 const SECTION = 'bg-card rounded-xl shadow-sm border border-border p-5';
 
-/** Code d'accès facile à dicter : deux mots et un nombre. */
+/** Code d'accès facile à dicter, difficile à deviner : deux mots et quatre chiffres (8 millions de codes). */
 function generateCode() {
-  const words = ['soleil', 'jardin', 'riviere', 'colline', 'etoile', 'orange', 'nuage', 'foret', 'plume', 'violette'];
+  const words = [
+    'soleil', 'jardin', 'riviere', 'colline', 'etoile', 'orange', 'nuage', 'foret', 'plume', 'violette',
+    'cerise', 'lavande', 'montagne', 'papillon', 'citron', 'abeille', 'prairie', 'galet', 'noisette', 'hirondelle',
+    'bateau', 'fontaine', 'tilleul', 'renard', 'vanille', 'lanterne', 'mimosa', 'dauphin', 'ruisseau', 'tournesol',
+  ];
   const n = new Uint32Array(3);
   crypto.getRandomValues(n);
-  return `${words[n[0] % words.length]}-${words[n[1] % words.length]}-${(n[2] % 90) + 10}`;
+  return `${words[n[0] % words.length]}-${words[n[1] % words.length]}-${(n[2] % 9000) + 1000}`;
 }
 
 /** Réglages d'une structure : présentation et code d'accès. */

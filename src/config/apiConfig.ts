@@ -124,9 +124,14 @@ export async function deleteDocument(id: string, _rev?: string): Promise<any> {
 // MUTATIONS CATÉGORIES (gestion erreurs serveur)
 // ============================================
 
-async function fetchForMutation(url: string, options: RequestInit = {}): Promise<any> {
+/** Réponse d'un modèle d'IA : le serveur l'attend lui-même jusqu'à 30 secondes. */
+const AI_TIMEOUT = 45_000;
+/** Import ou sauvegarde : plusieurs gigaoctets peuvent être copiés. */
+const ARCHIVE_TIMEOUT = 60 * 60 * 1000;
+
+async function fetchForMutation(url: string, options: RequestInit = {}, timeout = API_CONFIG.timeout): Promise<any> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), API_CONFIG.timeout);
+  const timeoutId = setTimeout(() => controller.abort(), timeout);
 
   try {
     const response = await fetch(url, {
@@ -482,6 +487,8 @@ export interface PayslipZone {
   model_id: string;
   document_id: string;
   document_title: string;
+  /** Vue admin : l'explication est devenue propre à une autre structure, la zone est cachée aux visiteurs. */
+  blocked?: boolean;
   x: number;
   y: number;
   width: number;
@@ -587,7 +594,7 @@ export async function deleteAccount(id: string): Promise<{ ok: boolean }> {
 // VIDEO GENERATOR (admin)
 // ============================================
 
-export interface RemotionStatus { installed: boolean; version: string | null; }
+export interface RemotionStatus { installed: boolean; version: string | null; missing?: string[]; }
 export interface GeneratedVideo { documentId: string; title: string; videoUrl: string; }
 
 export async function getAdminSettings(): Promise<Record<string, string | boolean>> {
@@ -881,7 +888,7 @@ export function uploadImportArchive(file: File, onProgress?: (p: number) => void
 }
 
 export async function applyImport(id: string): Promise<{ ok: boolean; imported: Record<string, number>; files: number; accountsReplaced: boolean; backup: string }> {
-  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/import/${id}/apply`, { method: 'POST' });
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/import/${id}/apply`, { method: 'POST' }, ARCHIVE_TIMEOUT);
 }
 
 export async function cancelImport(id: string): Promise<{ ok: boolean }> {
@@ -893,7 +900,7 @@ export async function getBackups(): Promise<{ backups: BackupFile[] }> {
 }
 
 export async function createBackup(): Promise<{ ok: boolean; name: string }> {
-  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/backups`, { method: 'POST' });
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/backups`, { method: 'POST' }, ARCHIVE_TIMEOUT);
 }
 
 export async function deleteBackup(name: string): Promise<{ ok: boolean }> {
@@ -925,7 +932,7 @@ export async function getAgentConfig(): Promise<AgentConfig> {
 }
 
 export async function askAgent(body: { message: string; history: { role: 'user' | 'assistant'; content: string }[]; structureId: string | null }): Promise<AgentReply> {
-  return fetchForMutation(`${API_CONFIG.baseUrl}/api/agent/chat`, { method: 'POST', body: JSON.stringify(body) });
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/agent/chat`, { method: 'POST', body: JSON.stringify(body) }, Math.max(AI_TIMEOUT, API_CONFIG.timeout));
 }
 
 export async function transcribeAudio(blob: Blob): Promise<{ text: string }> {
@@ -974,5 +981,5 @@ export async function saveAgentAdmin(values: Partial<AgentSettings> & { apiKey?:
 }
 
 export async function testAgent(question?: string): Promise<AgentReply & { question: string; ms: number; model: string }> {
-  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/agent/test`, { method: 'POST', body: JSON.stringify({ question }) });
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/agent/test`, { method: 'POST', body: JSON.stringify({ question }) }, Math.max(AI_TIMEOUT, API_CONFIG.timeout));
 }

@@ -13,6 +13,8 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { sanitizeRichHtml } from './security.js';
+import { isUploadedImage, uploadName } from './uploads.js';
+import { STUDIO_PACKAGES } from '../services/videoStudio.js';
 
 export class AdminActionError extends Error {
   /**
@@ -34,6 +36,7 @@ export const SETTINGS_KEYS = [
   'AI_API_KEY', 'AI_API_BASE_URL', 'AI_MODEL', 'ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID',
   'VIDEO_THEME', 'VIDEO_ACCENT_COLOR', 'VIDEO_WATERMARK_POSITION', 'VIDEO_WATERMARK_SIZE',
   'VIDEO_QUALITY', 'VIDEO_BG_MODE', 'VIDEO_BG_COLOR1', 'VIDEO_BG_COLOR2', 'VIDEO_BG_ANGLE',
+  'VIDEO_ENGINE', 'VIDEO_FORMAT', 'VIDEO_CAPTIONS', 'VIDEO_MASCOT', 'VIDEO_TRANSITIONS',
 ];
 
 /** Un réglage secret (clé d'API) : jamais renvoyé en clair. */
@@ -41,7 +44,8 @@ export const isSecretSetting = (key) => key.includes('KEY');
 
 const ZONE_SELECT = `
   SELECT pz.id, pz.model_id, pz.document_id, pz.x, pz.y, pz.width, pz.height, pz.created_at,
-         d.title as document_title, m.name as model_name
+         d.title as document_title, m.name as model_name,
+         (d.id IS NULL OR (d.structure_id IS NOT NULL AND d.structure_id IS NOT m.structure_id)) as blocked
   FROM payslip_zones pz
   LEFT JOIN documents d ON pz.document_id = d.id
   LEFT JOIN payslip_models m ON pz.model_id = m.id
@@ -146,10 +150,35 @@ export function createAdminActions(o) {
     return parseDocument(row);
   }
 
+  /**
+   * Image d'une explication : envoyée sur ce serveur, ou adresse http(s). Jamais un
+   * PDF ni un autre fichier (il serait effacé avec l'explication).
+   */
+  function imageFrom(value) {
+    if (value === null || value === undefined || value === '') return null;
+    if (typeof value === 'string' && (isUploadedImage(value) || /^https?:\/\/\S+$/i.test(value))) return value;
+    return fail(400, 'document_image_invalid', 'Image invalide : envoyez une image ou donnez une adresse https');
+  }
+
+  /** Un fichier envoyé sert-il encore quelque part ? */
+  function uploadInUse(url) {
+    const exists = (table) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table);
+    return [
+      ['documents', 'image_path = @url OR instr(description, @url) > 0'],
+      ['descriptions', 'instr(description, @url) > 0'],
+      ['payslip_models', 'image_path = @url'],
+      ['payslip_settings', 'value = @url'],
+      ['companies', 'logo_path = @url'],
+      ['pdf_files', 'filename = @url'],
+      ['info_blocks', 'instr(content, @url) > 0'],
+      ['settings', 'instr(value, @url) > 0'],
+    ].some(([table, where]) => exists(table) && db.prepare(`SELECT 1 FROM ${table} WHERE ${where} LIMIT 1`).get({ url }));
+  }
+
   function createDocument(body = {}) {
     const { id, title, description, image_path, imageUrl, category, keywords } = body;
     const docId = id || uuidv4();
-    const imagePath = image_path || imageUrl || null;
+    const imagePath = imageFrom(image_path || imageUrl);
     const keywordsStr = JSON.stringify(Array.isArray(keywords) ? keywords : []);
     const structureId = structureIdFrom(body) ?? null;
 
@@ -167,9 +196,10 @@ export function createAdminActions(o) {
     if (!existing) fail(404, 'document_not_found', 'Document non trouvé');
 
     const { title, description, image_path, imageUrl, category, keywords } = body;
-    const imagePath = image_path !== undefined ? image_path
-      : imageUrl !== undefined ? imageUrl
-      : existing.image_path;
+    const imageIn = image_path !== undefined ? image_path : imageUrl;
+    // Une valeur inchangée est gardée telle quelle (anciennes explications).
+    const imagePath = imageIn === undefined || (imageIn || null) === (existing.image_path || null)
+      ? existing.image_path : imageFrom(imageIn);
     const keywordsStr = keywords !== undefined
       ? JSON.stringify(Array.isArray(keywords) ? keywords : [])
       : existing.keywords;
@@ -199,20 +229,18 @@ export function createAdminActions(o) {
     return parseDocument(getDoc(id));
   }
 
-  /** Supprime la ligne et son image envoyée. */
+  /** Supprime la ligne, ses zones, et son image envoyée si rien d'autre ne l'utilise. */
   function deleteDocument(id) {
     const existing = getDoc(id);
     if (!existing) fail(404, 'document_not_found', 'Document non trouvé');
-
-    if (existing.image_path) {
-      const filePath = path.join(uploadsDir, path.basename(existing.image_path));
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    }
 
     db.transaction(() => {
       db.prepare('DELETE FROM payslip_zones WHERE document_id = ?').run(id);
       db.prepare('DELETE FROM documents WHERE id = ?').run(id);
     })();
+    if (isUploadedImage(existing.image_path) && !uploadInUse(existing.image_path)) {
+      fs.rmSync(path.join(uploadsDir, uploadName(existing.image_path)), { force: true });
+    }
     return { ok: true, id };
   }
 
@@ -490,7 +518,7 @@ export function createAdminActions(o) {
     if (!own) rows = db.prepare('SELECT * FROM payslip_models WHERE structure_id IS NULL ORDER BY sort_order, created_at').all();
     return {
       own,
-      models: rows.map((r) => ({ ...parseModel(r), zones: listZones(r.id) })),
+      models: rows.map((r) => ({ ...parseModel(r), zones: listZones(r.id, { openOnly: true }) })),
     };
   }
 
@@ -549,10 +577,18 @@ export function createAdminActions(o) {
     }
   }
 
-  /** Zones d'une fiche, ou toutes. */
-  function listZones(modelId) {
-    if (modelId) return db.prepare(`${ZONE_SELECT} WHERE pz.model_id = ? ORDER BY pz.created_at ASC`).all(modelId);
-    return db.prepare(`${ZONE_SELECT} ORDER BY pz.created_at ASC`).all();
+  const parseZone = (z) => z && { ...z, blocked: Boolean(z.blocked) };
+
+  /**
+   * Zones d'une fiche, ou toutes. `blocked` : l'explication est devenue propre à une autre
+   * structure ; avec `openOnly` (visiteurs), ces zones sont écartées. Elles reviennent
+   * d'elles-mêmes si l'explication redevient commune.
+   */
+  function listZones(modelId, { openOnly = false } = {}) {
+    const zones = (modelId
+      ? db.prepare(`${ZONE_SELECT} WHERE pz.model_id = ? ORDER BY pz.created_at ASC`).all(modelId)
+      : db.prepare(`${ZONE_SELECT} ORDER BY pz.created_at ASC`).all()).map(parseZone);
+    return openOnly ? zones.filter((z) => !z.blocked) : zones;
   }
 
   function getZoneRow(id) {
@@ -568,7 +604,7 @@ export function createAdminActions(o) {
     const id = uuidv4();
     db.prepare('INSERT INTO payslip_zones (id, model_id, document_id, x, y, width, height) VALUES (?, ?, ?, ?, ?, ?, ?)')
       .run(id, model.id, document_id, Number(x), Number(y), Number(width), Number(height));
-    return db.prepare(`${ZONE_SELECT} WHERE pz.id = ?`).get(id);
+    return parseZone(db.prepare(`${ZONE_SELECT} WHERE pz.id = ?`).get(id));
   }
 
   /** Mise à jour partielle : un champ absent garde sa valeur. */
@@ -589,7 +625,7 @@ export function createAdminActions(o) {
         height !== undefined ? Number(height) : existing.height,
         id
       );
-    return db.prepare(`${ZONE_SELECT} WHERE pz.id = ?`).get(id);
+    return parseZone(db.prepare(`${ZONE_SELECT} WHERE pz.id = ?`).get(id));
   }
 
   function deleteZone(id) {
@@ -647,7 +683,10 @@ export function createAdminActions(o) {
         // package.json illisible, on ignore
       }
     }
-    return { installed, version };
+    // Paquets du moteur Studio 2027 absents (une mise à jour de Remotion les installe).
+    const nodeModules = path.dirname(remotionDir);
+    const missing = STUDIO_PACKAGES.filter((p) => !fs.existsSync(path.join(nodeModules, ...p.split('/'))));
+    return { installed, version, missing };
   }
 
   function watermarkStatus() {

@@ -174,6 +174,12 @@ export function VideoGenerator() {
   const [uploadingWatermark, setUploadingWatermark] = useState(false);
   const wmFileRef = useRef<HTMLInputElement>(null);
   const [quality, setQuality] = useState<string>('high');
+  // Moteur Studio 2027
+  const [engine, setEngine] = useState<string>('studio');
+  const [videoFormat, setVideoFormat] = useState<string>('landscape');
+  const [captions, setCaptions] = useState(true);
+  const [mascot, setMascot] = useState(true);
+  const [transitions, setTransitions] = useState<string>('dynamique');
   // Fond personnalisé
   const [bgMode, setBgMode] = useState<string>('theme');
   const [bgColor1, setBgColor1] = useState<string>('#0f172a');
@@ -220,6 +226,12 @@ export function VideoGenerator() {
         if (typeof accentVal === 'string' && accentVal) setAccentColor(accentVal);
         const qualityVal = settingsData['VIDEO_QUALITY'];
         if (typeof qualityVal === 'string' && qualityVal) setQuality(qualityVal);
+        const str = (k: string) => (typeof settingsData[k] === 'string' ? settingsData[k] as string : '');
+        if (str('VIDEO_ENGINE')) setEngine(str('VIDEO_ENGINE'));
+        if (str('VIDEO_FORMAT')) setVideoFormat(str('VIDEO_FORMAT'));
+        if (str('VIDEO_TRANSITIONS')) setTransitions(str('VIDEO_TRANSITIONS'));
+        if (str('VIDEO_CAPTIONS')) setCaptions(str('VIDEO_CAPTIONS') !== '0');
+        if (str('VIDEO_MASCOT')) setMascot(str('VIDEO_MASCOT') !== '0');
         // Fond personnalisé
         const bgModeVal = settingsData['VIDEO_BG_MODE'];
         const bgC1 = settingsData['VIDEO_BG_COLOR1'];
@@ -329,6 +341,11 @@ export function VideoGenerator() {
         VIDEO_BG_COLOR1: bgColor1,
         VIDEO_BG_COLOR2: bgColor2,
         VIDEO_BG_ANGLE: String(bgAngle),
+        VIDEO_ENGINE: engine,
+        VIDEO_FORMAT: videoFormat,
+        VIDEO_TRANSITIONS: transitions,
+        VIDEO_CAPTIONS: captions ? '1' : '0',
+        VIDEO_MASCOT: mascot ? '1' : '0',
       });
       setAppearanceSaved(true);
     } catch (err) {
@@ -382,7 +399,10 @@ export function VideoGenerator() {
           setVideoBust(Date.now());
           setProgress(100);
         }
-      }, { body: JSON.stringify({ theme: selectedTheme, accentColor, quality, bg: { mode: bgMode, color1: bgColor1, color2: bgColor2, angle: bgAngle } }) });
+      }, { body: JSON.stringify({
+        theme: selectedTheme, accentColor, quality, bg: { mode: bgMode, color1: bgColor1, color2: bgColor2, angle: bgAngle },
+        engine, format: videoFormat, captions, mascot, transitions,
+      }) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la génération');
     } finally {
@@ -538,9 +558,9 @@ export function VideoGenerator() {
             </p>
 
             <div className="flex gap-3">
-              <Button onClick={handleInstall} disabled={installing || remotion.installed} className="gap-2">
+              <Button onClick={handleInstall} disabled={installing || (remotion.installed && !remotion.missing?.length)} className="gap-2">
                 {installing ? <Loader2 className="h-4 w-4 animate-spin" /> : <PackagePlus className="h-4 w-4" />}
-                {installing ? 'Installation...' : 'Installer Remotion'}
+                {installing ? 'Installation...' : remotion.installed && remotion.missing?.length ? 'Mettre à jour Remotion' : 'Installer Remotion'}
               </Button>
               <Button onClick={handleUninstall} disabled={installing || !remotion.installed} variant="outline" className="gap-2">
                 <PackageMinus className="h-4 w-4" />
@@ -748,6 +768,63 @@ export function VideoGenerator() {
                   </Select>
                 </div>
               </div>
+            </div>
+
+            {/* Moteur Studio 2027 */}
+            <div className="mb-6 rounded-xl border border-border p-4 space-y-4">
+              <div>
+                <Label className="text-sm mb-2 block">Moteur vidéo</Label>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {[
+                    { value: 'studio', title: 'Studio 2027', text: 'Cleary qui parle, sous-titres mot à mot, transitions, scènes variées (chiffre, ligne de fiche, étapes), format vertical.' },
+                    { value: 'classique', title: 'Classique', text: 'Le moteur d’avant : icône, texte court et thèmes ci-dessus.' },
+                  ].map(o => (
+                    <button key={o.value} type="button" onClick={() => { setEngine(o.value); setAppearanceSaved(false); }} aria-pressed={engine === o.value}
+                      className={`text-left rounded-xl border-2 p-3 transition ${engine === o.value ? 'border-primary bg-primary/5' : 'border-border hover:border-muted-foreground/40'}`}>
+                      <span className="font-semibold block">{o.title}</span>
+                      <span className="text-xs text-muted-foreground">{o.text}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {engine === 'studio' && (
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <Label className="text-sm mb-1.5 block">Format</Label>
+                    <Select value={videoFormat} onValueChange={(v) => { setVideoFormat(v); setAppearanceSaved(false); }}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="landscape">Paysage 16:9 (ordinateur, télévision)</SelectItem>
+                        <SelectItem value="portrait">Vertical 9:16 (smartphone)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label className="text-sm mb-1.5 block">Transitions</Label>
+                    <Select value={transitions} onValueChange={(v) => { setTransitions(v); setAppearanceSaved(false); }}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="doux">Douces (fondus)</SelectItem>
+                        <SelectItem value="dynamique">Dynamiques (glissements, volets)</SelectItem>
+                        <SelectItem value="creatif">Créatives (horloge, retournement)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    Sous-titres mot à mot
+                    <input type="checkbox" checked={captions} onChange={e => { setCaptions(e.target.checked); setAppearanceSaved(false); }} className="h-5 w-5 accent-[#B94E33]" />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 text-sm">
+                    Cleary à l’écran (bouche synchronisée sur la voix)
+                    <input type="checkbox" checked={mascot} onChange={e => { setMascot(e.target.checked); setAppearanceSaved(false); }} className="h-5 w-5 accent-[#B94E33]" />
+                  </label>
+                </div>
+              )}
+              {engine === 'studio' && remotion.installed && remotion.missing && remotion.missing.length > 0 && (
+                <p className="text-sm text-amber-700 dark:text-amber-300">
+                  Il manque {remotion.missing.join(', ')} : utilisez « Installer » dans la section Remotion pour mettre à jour.
+                </p>
+              )}
             </div>
 
             {/* Qualité / poids de la vidéo */}

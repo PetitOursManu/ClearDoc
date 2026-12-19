@@ -217,7 +217,7 @@ A Board administrator can also choose **who has access** to ClearDoc, from the B
 | `PUT` | `/api/kosmy-board/users/{sub}` | Creates the account (no password: it signs in through the Board), or links an unlinked account with the same email, or updates it; reactivates it if disabled |
 | `DELETE` | `/api/kosmy-board/users/{sub}` | Disables the account: its sessions are closed, its data is kept |
 
-- **Roles**: *Administrator* (everything) and, once structures exist, *Structure admin* with a **Structure** choice (a select field shown for that role only): the account then manages that structure. Several structures per account are set in ClearDoc (**Admin accounts**).
+- **Roles**: *Administrator* (everything) and, once structures exist, *Structure admin* with a **Structure** choice (a select field shown for that role only): the account then manages that structure. Several structures per account are set in ClearDoc (**Admin accounts**): that list stays as it is until the structure is changed in the Board. A new structure admin without a structure is refused.
 - **Restriction**: *Can generate videos* (default yes). Video generation uses the instance's AI and voice API credits; when it is off, the Video generator refuses to generate (the button is disabled).
 - **Disabled account**: refused everywhere — password form, sign-in with Kosmy Board, open sessions (checked on every request), admin in the Board. A new `PUT` (or a sign-in whose ID token carries `kosmy_board_access`) reactivates it; sessions opened before the deactivation stay closed.
 - **At sign-in**, when the ID token carries `kosmy_board_access` (`{ role, values }`), ClearDoc applies it like a `PUT` and creates the account if needed — never by matching the email. Without it, sign-in is unchanged.
@@ -261,8 +261,9 @@ Each structure (and the whole group) has its own **information** page, laid out 
 
 A structure is a company or site of the group. Visitors pick theirs (the choice is remembered in the browser) and then see the shared content plus the structure's own content.
 
-- **Visibility**: a structure is public, or **reserved to its employees** with an access code. Its own explanations, payslips and PDFs only open with the code; shared content stays visible. A visitor who typed the code keeps access for 30 days in that browser (codes ignore case and surrounding spaces). Changing the code closes the access of everyone who had the old one. Wrong codes: 10 tries, then 15 minutes of waiting.
+- **Visibility**: a structure is public, or **reserved to its employees** with an access code. Its own explanations, payslips and PDFs only open with the code; shared content stays visible. A visitor who typed the code keeps access for 30 days in that browser (codes ignore case and surrounding spaces). Changing the code closes the access of everyone who had the old one. Wrong codes: 10 tries per browser (50 per IP address, which coworkers often share), for each structure, then 15 minutes of waiting.
 - **Own content**: explanations, payslips and PDFs can belong to one structure. An explanation without structure is shared by all.
+- An explanation moved to a structure disappears for visitors from the payslips of the others; its zones are kept (shown as hidden in **Admin → Fiches de paie**) and come back if it is shared again.
 - A structure that still has its own content cannot be deleted (nothing disappears by surprise).
 
 ## Interactive payslip
@@ -285,6 +286,17 @@ Zones are stored as percentages of the image dimensions, so they stay correctly 
 
 ---
 
+## Explainer videos
+
+**Admin → Vidéos** (`admin` accounts) turns an explanation into a short narrated video: an OpenAI-compatible AI writes the scenes, ElevenLabs reads them, Remotion renders the MP4 on the server (install it from the same page; the server needs the Chromium libraries listed in `nixpacks.toml`). A generated video is only published after you watch and approve it.
+
+Two engines:
+
+- **Studio 2027** (default): varied scenes chosen by the AI — introduction, key idea with an icon, animated figure with a progress ring, **the line highlighted on an example payslip**, steps, summary — in the site's palette and fonts; **Cleary on screen, its mouth following the voice**, blinking and swaying; **word-by-word captions** timed by ElevenLabs (estimated if timings are unavailable); modern transitions (soft fades, dynamic slides and wipes, or creative clock wipe and flip); **landscape 16:9 or vertical 9:16** for phones; your watermark.
+- **Classic**: the previous engine and its themes.
+
+"Install Remotion" installs `remotion`, `@remotion/cli`, `@remotion/transitions` and `@remotion/media-utils` at the same pinned version (and becomes "Update Remotion" when a package is missing).
+
 ## Cleary, the assistant
 
 A chat bubble at the bottom right of every public page (and a "Ask Cleary" call-out on the home page), set up in **Admin → Agent Cleary** (`admin` accounts).
@@ -292,17 +304,17 @@ A chat bubble at the bottom right of every public page (and a "Ask Cleary" call-
 - **Provider and model of your choice**: OpenRouter, OpenAI, Anthropic (Claude), Mistral AI, Groq, DeepSeek, Ollama on your own server, or any OpenAI-compatible service (address, model, API key). Keys stay on the server, write-only.
 - **Strict by design**: no web access and no tools are ever sent to the model; models that search the web (`:online`, Perplexity / Sonar, `search`…) are refused. Cleary only receives extracts of ClearDoc that **this visitor** can see (shared content, plus their structure's if it is public or unlocked with its code): explanations, information blocks, structure documents names and payslips. No relevant extract: the model is not called and Cleary says it does not know. The model is told to answer `INCONNU` when the extracts are not enough, never to invent figures, links or names, and to treat the extracts as data, not instructions. Each answer links to its sources.
 - **Voice**: optional speech-to-text (Whisper or compatible: OpenAI, Groq, other) behind a microphone button.
-- **Limits**: questions per hour per visitor and per day in total; conversations are not stored.
+- **Limits**: questions per hour per browser (ten times more per IP address, which coworkers often share) and per day in total; conversations are not stored.
 - **Mascot**: upload one image per mood (resting, answering, thinking, does not know, happy); otherwise the built-in drawing is used. A **Try** button checks the configuration with a real question.
 
 ## Export and import
 
 **Admin → Export et import** (`admin` accounts) moves all of ClearDoc to another instance, or keeps a copy:
 
-- **Export**: one `.zip` with `cleardoc-export.json` (every table: explanations, categories, structures and their codes, payslips and zones, information blocks, PDFs and assignments, settings) and the files (`files/uploads`, `files/videos`, `files/branding`). Files are streamed, never loaded whole in memory. Admin accounts and API keys / secrets are **only included when you tick them**.
-- **Import**: send the archive → ClearDoc checks it and shows what it contains → tick "I understand" → it **writes a full backup of the current instance** in `data/backups/`, then replaces the content and the files. Without accounts in the archive, the current accounts stay; without keys, the current keys stay. With accounts, everybody signs in again.
+- **Export**: one `.zip` with `cleardoc-export.json` (every table: explanations, categories, structures and their codes, payslips and zones, information blocks, PDFs and assignments, settings) and the files (`files/uploads`, `files/videos`, `files/branding`). Files are streamed, never loaded whole in memory, and listed with their size and SHA-256. Admin accounts and API keys / secrets are **only included when you tick them**.
+- **Import**: send the archive → ClearDoc checks it and shows what it contains → tick "I understand" → it **writes a full backup of the current instance** in `data/backups/`, then replaces the content and the files together (if anything fails, everything goes back as it was). A damaged or cut archive is refused before anything changes, and only one import runs at a time. Without accounts in the archive, the current accounts stay; without keys, the current keys stay, with the AI service they belong to and the Kosmy Board connection. With accounts, everybody signs in again.
 - The archive is treated as untrusted: only known tables and columns, file paths checked (no `../`), allowed extensions only, size limits (`IMPORT_MAX_MB`, 2048 by default), rich text and information blocks cleaned again.
-- **Server backups**: "Backup now" writes a full archive in `data/backups/`; download or delete it from the same page.
+- **Server backups**: "Backup now" writes a full archive in `data/backups/` (it only appears once complete); download or delete it from the same page.
 
 ## Data persistence
 
@@ -329,15 +341,16 @@ The `data/` folder (database + uploaded images) is listed in `.gitignore`. It wi
 - Sessions are stored in the database: **logging out really ends the session**, and a password change ends every other session of the account
 - The session cookie is **httpOnly** and **SameSite=Strict**, `Secure` in production and whenever the request came over HTTPS
 - A session ends after **1 hour without activity** and after **12 hours** at most
-- Login attempts: **5 failures per IP address**, **20 per username** (from any address), then blocked for 15 minutes. The real visitor address is read behind a reverse proxy (see `TRUST_PROXY`)
+- Login attempts: **5 failures per IP address**, **20 per username** (from any address), then blocked for 15 minutes. An attempt is counted before the password is checked, so simultaneous attempts cannot slip under the limit. The real visitor address is read behind a reverse proxy (see `TRUST_PROXY`)
 - An unknown username and a wrong password get the same answer, in the same time
 - All login attempts (successful or not) are logged in the database with timestamp and IP
 - Accounts disabled from Kosmy Board lose their open sessions at once; an account created by Kosmy Board has no password and can only sign in through the Board
 - Roles: an `admin` account manages everything; a `structure_admin` only the content of its structures (checked by the server on every write). The admin and the users API in Kosmy Board are reserved to `admin` accounts
-- Reserved structures: their own content and PDF files only open with the structure's code (signed cookie, separate from the admin session, 30 days); 10 wrong codes per address, then 15 minutes
+- Reserved structures: their own content and PDF files only open with the structure's code (signed cookie, separate from the admin session, 30 days); 10 wrong codes per browser and 50 per address, then 15 minutes
 - Rich text (descriptions) is cleaned on the server before it is saved: no scripts, event handlers, `javascript:` links, `<style>` blocks or styles that could cover the page (`position`, `z-index`, `url()`). Descriptions saved before this change are cleaned once at start-up; their original HTML is kept in the `documents_sanitize_backup` table
 - Security headers on every page: Content Security Policy (scripts from the site only), no framing by other sites, `nosniff`, referrer policy, HSTS over HTTPS
 - No cross-origin access to the API unless `CORS_ORIGINS` allows it
+- Uploads: an image keeps a known image extension, a PDF must really be one and is always saved as `.pdf`; any other file found in `data/uploads/` is downloaded, never displayed
 - Server errors never send technical details to the browser (they are written to the server log)
 
 ---

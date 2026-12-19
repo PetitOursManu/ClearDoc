@@ -13,10 +13,10 @@ import path from 'path';
 import express from 'express';
 import multer from 'multer';
 import {
-  BackupError, applyImport, isImportId, newImportId, readArchive, summarize, writeBackupFile, writeExport,
+  BackupError, PARTIAL, applyImport, isImportId, newImportId, readArchive, summarize, writeBackupFile, writeExport,
 } from '../backup.js';
 
-const BACKUP_NAME = /^[a-z-]+-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.zip$/;
+const BACKUP_NAME = /^[a-z-]+-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}(-[0-9a-f]{6})?\.zip$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -43,6 +43,14 @@ export function createBackupRouter({ db, dataDir, dirs, requireFullAdmin, maxUpl
     }
   }
 
+  // Sauvegardes interrompues par un arrêt du serveur.
+  if (fs.existsSync(backupsDir)) {
+    for (const f of fs.readdirSync(backupsDir)) if (f.endsWith(PARTIAL)) fs.rmSync(path.join(backupsDir, f), { force: true });
+  }
+
+  /** Import en cours de remplacement : un seul à la fois, jamais le même deux fois. */
+  let applying = null;
+
   const upload = multer({
     dest: tmpDir,
     limits: { fileSize: maxUploadMb * 1024 * 1024, files: 1 },
@@ -51,6 +59,7 @@ export function createBackupRouter({ db, dataDir, dirs, requireFullAdmin, maxUpl
 
   const fail = (res, err) => {
     if (err instanceof BackupError) return res.status(err.status).json({ error: err.message });
+    if (err?.code === 'ENOSPC') return res.status(507).json({ error: 'Plus assez de place sur le disque du serveur : rien n’a été changé' });
     console.error('[backup]', err);
     if (!res.headersSent) res.status(500).json({ error: 'Erreur interne du serveur' });
   };
@@ -65,8 +74,9 @@ export function createBackupRouter({ db, dataDir, dirs, requireFullAdmin, maxUpl
       await writeExport(db, dirs, res, options);
       console.log(`[backup] export par ${req.admin.username} (comptes : ${options.accounts}, clés : ${options.secrets})`);
     } catch (err) {
-      console.error('[backup] export failed:', err);
-      res.destroy(err);
+      if (err?.code === 'ERR_STREAM_PREMATURE_CLOSE') console.log('[backup] export interrompu par le navigateur');
+      else console.error('[backup] export failed:', err);
+      res.destroy();
     }
   });
 
@@ -94,10 +104,12 @@ export function createBackupRouter({ db, dataDir, dirs, requireFullAdmin, maxUpl
 
   router.post('/api/admin/import/:id/apply', requireFullAdmin, async (req, res) => {
     const { id } = req.params;
+    if (applying) return res.status(409).json({ error: 'Un import est déjà en cours : attendez qu’il se termine, puis rechargez la page' });
     const staging = path.join(stagingRoot, id);
     if (!isImportId(id) || !fs.existsSync(path.join(staging, 'manifest.json'))) {
       return res.status(404).json({ error: 'Import introuvable ou expiré : renvoyez l’archive' });
     }
+    applying = id;
     try {
       const manifest = JSON.parse(fs.readFileSync(path.join(staging, 'manifest.json'), 'utf-8'));
       const backup = await writeBackupFile(db, dirs, backupsDir, 'avant-import');
@@ -107,10 +119,13 @@ export function createBackupRouter({ db, dataDir, dirs, requireFullAdmin, maxUpl
       res.json({ ok: true, ...result, backup: path.basename(backup) });
     } catch (err) {
       fail(res, err);
+    } finally {
+      applying = null;
     }
   });
 
   router.delete('/api/admin/import/:id', requireFullAdmin, (req, res) => {
+    if (applying === req.params.id) return res.status(409).json({ error: 'Cet import est en cours : il ne peut plus être annulé' });
     if (isImportId(req.params.id)) fs.rmSync(path.join(stagingRoot, req.params.id), { recursive: true, force: true });
     res.json({ ok: true });
   });

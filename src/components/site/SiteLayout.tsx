@@ -143,7 +143,8 @@ export function SiteLayout({ children, wide = false }: { children: ReactNode; wi
 
   return (
     <div className="min-h-screen w-full bg-background text-foreground flex flex-col">
-      <a href="#contenu" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-card focus:px-4 focus:py-2 focus:rounded-xl">
+      {/* Sans changer l'adresse : son ancre désigne l'explication ouverte. */}
+      <a href="#contenu" onClick={e => { e.preventDefault(); document.getElementById('contenu')?.focus(); }} className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-card focus:px-4 focus:py-2 focus:rounded-xl">
         Aller au contenu
       </a>
       <header className="sticky top-0 z-30 bg-background/95 backdrop-blur border-b-2 border-sand/70 dark:border-border">
@@ -207,7 +208,7 @@ export function SiteLayout({ children, wide = false }: { children: ReactNode; wi
         </SheetContent>
       </Sheet>
 
-      <main id="contenu" className={`flex-1 w-full mx-auto ${wide ? 'max-w-7xl' : 'max-w-6xl'}`}>
+      <main id="contenu" tabIndex={-1} className={`outline-none flex-1 w-full mx-auto ${wide ? 'max-w-7xl' : 'max-w-6xl'}`}>
         {children}
       </main>
       <SiteFooter />

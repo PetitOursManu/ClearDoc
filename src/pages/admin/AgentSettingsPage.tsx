@@ -165,7 +165,7 @@ export function AgentSettingsPage() {
           <div className="grid sm:grid-cols-2 gap-4">
             <Field label="Nom" htmlFor="ag-name"><Input id="ag-name" value={draft.name} onChange={e => set('name', e.target.value)} maxLength={40} /></Field>
             <div className="grid grid-cols-2 gap-3">
-              <Field label="Questions / heure / visiteur" htmlFor="ag-hour"><Input id="ag-hour" type="number" min={1} value={draft.perHour} onChange={e => set('perHour', Number(e.target.value))} /></Field>
+              <Field label="Questions / heure / navigateur" htmlFor="ag-hour"><Input id="ag-hour" type="number" min={1} value={draft.perHour} onChange={e => set('perHour', Number(e.target.value))} /></Field>
               <Field label="Questions / jour (total)" htmlFor="ag-day"><Input id="ag-day" type="number" min={1} value={draft.perDay} onChange={e => set('perDay', Number(e.target.value))} /></Field>
             </div>
           </div>

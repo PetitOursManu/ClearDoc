@@ -191,6 +191,19 @@ describe('limitation des tentatives', () => {
     assert.equal((await login('admin', PASSWORD, '198.51.100.8')).status, 200);
   });
 
+  test('essais envoyés en même temps : la limite tient', async () => {
+    const codes = (await Promise.all(Array.from({ length: 20 }, () => login('admin', 'mauvais mot de passe', '203.0.113.44')))).map((r) => r.status);
+    assert.equal(codes.filter((c) => c === 401).length, THROTTLE.ipMax);
+    assert.equal(codes.filter((c) => c === 429).length, 20 - THROTTLE.ipMax);
+  });
+
+  test('le 5e essai, juste, passe encore ; un compte désactivé ne consomme pas d’essai', async () => {
+    for (let i = 0; i < THROTTLE.ipMax - 1; i++) await login('admin', 'mauvais mot de passe', '203.0.113.45');
+    assert.equal((await login('admin', PASSWORD, '203.0.113.45')).status, 200);
+    db.prepare("UPDATE admin_users SET disabled = 1 WHERE id = 'a1'").run();
+    for (let i = 0; i < THROTTLE.ipMax + 2; i++) assert.equal((await login('admin', PASSWORD, '203.0.113.46')).status, 403);
+  });
+
   test('le blocage se lève après 15 minutes', async () => {
     for (let i = 0; i < THROTTLE.ipMax; i++) await login('admin', 'faux', '198.51.100.9');
     assert.equal((await login('admin', PASSWORD, '198.51.100.9')).status, 429);

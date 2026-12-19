@@ -8,6 +8,7 @@
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
+import { generateStudioScenes, generateTimedAudio, generateStudioTSX, STUDIO_PACKAGES } from './videoStudio.js';
 
 const FPS = 30;
 const WIDTH = 1920;
@@ -799,22 +800,30 @@ registerRoot(RemotionRoot);
 // ce qui réduit massivement le poids tout en gardant une excellente qualité.
 const QUALITY_CRF = { high: 18, standard: 23, light: 28 };
 
+/** Commande de rendu : sons, filigrane et vidéo dans le dossier de données de l'instance (DATA_DIR). */
+export function renderCommand({ componentName, slug, dataDir, quality = 'high' }) {
+  const output = path.join(dataDir, 'videos', `${slug}.mp4`);
+  return {
+    output,
+    args: [
+      'remotion', 'render', 'src/Root.tsx', componentName, output,
+      '--codec=h264',
+      `--crf=${QUALITY_CRF[quality] || QUALITY_CRF.high}`,
+      '--pixel-format=yuv420p',
+      '--image-format=png',
+      `--public-dir=${dataDir}`,
+      '--log=error',
+    ],
+  };
+}
+
 // Render asynchrone (NE JAMAIS bloquer la boucle d'événements Node : le serveur
 // sert aussi le frontend). Timeout pour éviter tout gel permanent si Chromium
 // ne se lance pas.
-export function renderVideo({ componentName, slug, projectRoot, quality = 'high', onLog, timeoutMs = 12 * 60 * 1000 }) {
+export function renderVideo({ componentName, slug, projectRoot, dataDir = path.join(projectRoot, 'data'), quality = 'high', onLog, timeoutMs = 12 * 60 * 1000 }) {
   return new Promise((resolve, reject) => {
-    const output = path.join('data', 'videos', `${slug}.mp4`);
-    const crf = QUALITY_CRF[quality] || QUALITY_CRF.high;
-    const args = [
-      'remotion', 'render', 'src/Root.tsx', componentName, output,
-      '--codec=h264',
-      `--crf=${crf}`,
-      '--pixel-format=yuv420p',
-      '--image-format=png',
-      '--public-dir=data',
-      '--log=error',
-    ];
+    const { args, output } = renderCommand({ componentName, slug, dataDir, quality });
+    fs.mkdirSync(path.dirname(output), { recursive: true });
 
     const proc = spawn('npx', args, { cwd: projectRoot });
     let stderr = '';
@@ -844,9 +853,8 @@ export function renderVideo({ componentName, slug, projectRoot, quality = 'high'
       if (code !== 0) {
         return reject(new Error(`Échec du render Remotion (code ${code}): ${stderr.slice(-800)}`));
       }
-      const abs = path.join(projectRoot, output);
-      if (!fs.existsSync(abs)) return reject(new Error('Le fichier vidéo n\'a pas été produit'));
-      resolve(abs);
+      if (!fs.existsSync(output)) return reject(new Error('Le fichier vidéo n\'a pas été produit'));
+      resolve(output);
     });
   });
 }
@@ -862,12 +870,13 @@ export function renderVideo({ componentName, slug, projectRoot, quality = 'high'
  * @param {function} params.getSetting  (key) => string|null
  * @param {function} params.send    (step, message, progress) => void  (SSE)
  * @param {string} params.projectRoot   Racine du projet ClearDoc (__dirname du server)
+ * @param {string} [params.dataDir]   Dossier des données (DATA_DIR) ; data/ du projet par défaut
  * @returns {Promise<{ videoUrl: string, slug: string }>}
  */
-export async function generateVideoForDocument({ doc, getSetting, send, projectRoot, theme, accentColor, quality, bg }) {
+export async function generateVideoForDocument({ doc, getSetting, send, projectRoot, dataDir = path.join(projectRoot, 'data'), theme, accentColor, quality, bg, engine, format, captions, mascot, transitions }) {
   const videosCodeDir = path.join(projectRoot, 'src', 'videos');
   const rootPath = path.join(projectRoot, 'src', 'Root.tsx');
-  const audioDir = path.join(projectRoot, 'data', 'audio');
+  const audioDir = path.join(dataDir, 'audio');
 
   // Thème : valeur de la requête > réglage en base > défaut
   const themeId = theme || getSetting('VIDEO_THEME') || 'cleardoc';
@@ -884,7 +893,7 @@ export async function generateVideoForDocument({ doc, getSetting, send, projectR
 
   // Watermark : présence du fichier + position/taille en base
   const watermark = {
-    enabled: fs.existsSync(path.join(projectRoot, 'data', 'branding', 'watermark.png')),
+    enabled: fs.existsSync(path.join(dataDir, 'branding', 'watermark.png')),
     position: getSetting('VIDEO_WATERMARK_POSITION') || 'bottom-right',
     size: getSetting('VIDEO_WATERMARK_SIZE') || 'medium',
   };
@@ -899,6 +908,43 @@ export async function generateVideoForDocument({ doc, getSetting, send, projectR
   const slug = `${slugify(titre)}_${slugify(String(doc.id)).slice(0, 8)}`;
 
   send('fetch', `Document "${titre}" récupéré`, 10);
+
+  // Moteur « Studio 2027 » (par défaut) : Cleary animé, sous-titres, transitions, format vertical.
+  const videoEngine = engine || getSetting('VIDEO_ENGINE') || 'studio';
+  if (videoEngine === 'studio') {
+    const missing = STUDIO_PACKAGES.filter(p => !fs.existsSync(path.join(projectRoot, 'node_modules', ...p.split('/'))));
+    if (missing.length) {
+      throw new Error(`Il manque ${missing.join(', ')} : cliquez sur « Mettre à jour Remotion » avant de générer.`);
+    }
+    const flag = (v, key) => (v === undefined ? getSetting(key) !== '0' : Boolean(v));
+    send('ai', 'Écriture des scènes avec l’IA...', 20);
+    const scenes = await generateStudioScenes({
+      titre, description, apiKey: getSetting('AI_API_KEY'), baseUrl: getSetting('AI_API_BASE_URL'), model: getSetting('AI_MODEL'),
+    });
+    send('ai', `${scenes.length} scènes écrites`, 35);
+    send('audio', 'Voix-off et minutage des mots...', 40);
+    const timed = await generateTimedAudio({
+      scenes, slug, apiKey: getSetting('ELEVENLABS_API_KEY'), voiceId: getSetting('ELEVENLABS_VOICE_ID'), audioDir,
+    });
+    send('audio', 'Voix-off prête', 60);
+    send('tsx', 'Mise en scène...', 65);
+    const { componentName } = generateStudioTSX({
+      titre, scenes: timed, slug, videosDir: videosCodeDir,
+      options: {
+        format: format || getSetting('VIDEO_FORMAT') || 'landscape',
+        captions: flag(captions, 'VIDEO_CAPTIONS'),
+        mascot: flag(mascot, 'VIDEO_MASCOT'),
+        transitions: transitions || getSetting('VIDEO_TRANSITIONS') || 'dynamique',
+        accent: accent || '#E8744F',
+        watermark,
+      },
+    });
+    updateRoot({ videosDir: videosCodeDir, rootPath });
+    send('render', 'Rendu de la vidéo en cours (~2-4 min)...', 72);
+    await renderVideo({ componentName, slug, projectRoot, dataDir, quality: videoQuality });
+    send('render', 'Vidéo rendue', 90);
+    return { videoUrl: `/data/videos/${slug}.mp4`, slug };
+  }
 
   // Étape 1 — Scènes via IA
   send('ai', 'Génération des scènes avec IA...', 20);
@@ -930,7 +976,7 @@ export async function generateVideoForDocument({ doc, getSetting, send, projectR
 
   // Étape 4 — Render (asynchrone, ne bloque pas la boucle d'événements)
   send('render', 'Render vidéo en cours (~2-3 min)...', 75);
-  await renderVideo({ componentName, slug, projectRoot, quality: videoQuality });
+  await renderVideo({ componentName, slug, projectRoot, dataDir, quality: videoQuality });
   send('render', 'Vidéo rendue', 90);
 
   const videoUrl = `/data/videos/${slug}.mp4`;

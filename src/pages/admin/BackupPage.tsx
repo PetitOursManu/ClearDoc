@@ -143,7 +143,7 @@ export function BackupPage() {
         <section className={SECTION}>
           <h2 className="font-semibold text-lg">Importer</h2>
           <p className="text-sm text-muted-foreground">
-            Remplace le contenu de ce ClearDoc par celui d’une archive. Une sauvegarde complète est faite juste avant. Sans comptes dans l’archive, les comptes d’ici sont gardés ; sans clés, les clés d’ici aussi.
+            Remplace le contenu de ce ClearDoc par celui d’une archive. Une sauvegarde complète est faite juste avant. Sans comptes dans l’archive, les comptes d’ici sont gardés ; sans clés, les clés d’ici aussi, avec leur service d’IA et la connexion Kosmy Board. Une grosse archive peut prendre plusieurs minutes : laissez cette page ouverte.
           </p>
           {!preview ? (
             <div className="flex flex-col sm:flex-row gap-3 sm:items-center">

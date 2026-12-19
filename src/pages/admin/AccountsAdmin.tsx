@@ -12,6 +12,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DialogError } from '@/components/DialogError';
 import { KosmyBoardMark } from '@/components/KosmyBoardMark';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -128,6 +129,7 @@ export function AccountsAdmin() {
   };
 
   const openCreate = () => {
+    setError(null);
     setNewUsername('');
     setNewDisplayName('');
     setNewPassword(generatePassword());
@@ -151,6 +153,7 @@ export function AccountsAdmin() {
   };
 
   const openEdit = (a: AdminAccount) => {
+    setError(null);
     setEditing(a);
     setEditRole(a.role);
     setEditStructures(a.structureIds);
@@ -211,7 +214,7 @@ export function AccountsAdmin() {
           </Button>
         </div>
 
-        {error && (
+        {error && !creating && !editing && !resetting && (
           <div role="alert" className="flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-300">
             <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
             {error}
@@ -266,7 +269,7 @@ export function AccountsAdmin() {
                     <Button
                       variant="outline"
                       size="sm"
-                      onClick={() => { setResetting(a); setResetPassword(generatePassword()); }}
+                      onClick={() => { setError(null); setResetting(a); setResetPassword(generatePassword()); }}
                       className="gap-1.5"
                     >
                       <KeyRound className="h-3.5 w-3.5" />
@@ -338,6 +341,7 @@ export function AccountsAdmin() {
                 <StructureChecklist structures={structures} value={newStructures} onChange={setNewStructures} />
               </div>
             )}
+            <DialogError message={error} />
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setCreating(false)}>Annuler</Button>
               <Button type="submit" disabled={busy} className="gap-2">
@@ -385,6 +389,7 @@ export function AccountsAdmin() {
               <Label htmlFor="edit-videos">Peut générer des vidéos</Label>
               <Switch id="edit-videos" checked={editVideos} onCheckedChange={setEditVideos} />
             </div>
+            <DialogError message={error} />
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setEditing(null)}>Annuler</Button>
               <Button type="submit" disabled={busy} className="gap-2">
@@ -418,6 +423,7 @@ export function AccountsAdmin() {
                 <Wand2 className="h-4 w-4" />
               </Button>
             </div>
+            <DialogError message={error} />
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setResetting(null)}>Annuler</Button>
               <Button type="submit" disabled={busy}>Changer le mot de passe</Button>
