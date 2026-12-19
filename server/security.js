@@ -5,7 +5,7 @@
  * - nettoyage du HTML riche (descriptions) avant enregistrement ;
  * - erreurs serveur sans détail technique pour le navigateur.
  */
-import sanitizeHtml from 'sanitize-html';
+import sanitizeHtml from './sanitizeHtml.js';
 
 /* ============================================================
  * Proxy de confiance
