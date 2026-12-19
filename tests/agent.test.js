@@ -19,7 +19,7 @@ import { migrateKosmyBoard } from '../server/kosmyBoard.js';
 import { migrateStructures, createStructureAccess } from '../server/structures.js';
 import { migrateInfoBlocks, createInfoBlocks } from '../server/infoBlocks.js';
 import { createAgentRouter, IP_FACTOR, UNKNOWN_ANSWER } from '../server/routes/agent.js';
-import { isWebModel, retrieve, tokens, saveAgentSettings, readAgentSettings, AgentError, THINKING_ROOM } from '../server/agent.js';
+import { isWebModel, retrieve, tokens, saveAgentSettings, readAgentSettings, AgentError, THINKING_ROOM, pointsToPage } from '../server/agent.js';
 
 const SECRET = 'test-secret-for-cleardoc-agent-0123456789';
 const PASSWORD = 'phrase de passe solide';
@@ -363,5 +363,53 @@ describe('dictée et réglages', () => {
     assert.equal(sprite.status, 400);
     const test = await (await call('/api/admin/agent/test', { method: 'POST', cookie, body: {} })).json();
     assert.equal(test.mood, 'talk');
+  });
+});
+
+describe('page ouverte', () => {
+  const ask = async (message, page, extra = {}) => (await call('/api/agent/chat', { method: 'POST', body: { message, page, ...extra } })).json();
+
+  test('pointsToPage : « ça », « cette page », « la première ligne », pas « qu’est-ce que »', () => {
+    for (const q of ['Explique-moi ça', 'C’est quoi cette ligne ?', 'Que veut dire ce montant ?', 'Et la première case ?', 'résume la page']) assert.ok(pointsToPage(q), q);
+    for (const q of ['Qu’est-ce que le net à payer ?', 'Est-ce que la prime est imposable ?', 'C’est quoi le salaire de base ?']) assert.ok(!pointsToPage(q), q);
+  });
+
+  test('explication ouverte : donnée en premier, même pour une question vague ; pas de lien vers elle', async () => {
+    provider.reply = 'C’est simplement ce que prévoit votre contrat.';
+    const data = await ask('Explique-moi ça plus simplement', { kind: 'explication', id: 'd1' });
+    assert.equal(data.mood, 'talk');
+    const system = provider.requests[0].body.messages[0].content;
+    const last = provider.requests[0].body.messages.at(-1).content;
+    assert.match(system, /Page ouverte en ce moment devant le visiteur : l’explication « Salaire de base »/);
+    assert.match(last, /\[1\] \(explication, page ouverte\) Salaire de base/);
+    assert.ok(!data.sources.some((s) => s.url === '/explications#d1'));
+  });
+
+  test('explication d’une structure réservée : jamais lue sans le code', async () => {
+    await ask('C’est quoi cette page ?', { kind: 'explication', id: 'd2' });
+    const all = JSON.stringify(provider.requests.map((r) => r.body));
+    assert.doesNotMatch(all, /SECRET-TILLEULS|Prime de nuit/);
+    assert.equal(provider.requests.length, 1, 'la question parle de la page : la liste est donnée à la place');
+    assert.match(provider.requests[0].body.messages[0].content, /la liste des explications/);
+  });
+
+  test('fiche ouverte : ses blocs de haut en bas ; une zone réservée n’existe pas ; source citée', async () => {
+    db.prepare("INSERT OR REPLACE INTO payslip_models (id, structure_id, name) VALUES ('m1', NULL, 'Cadre')").run();
+    db.prepare('DELETE FROM payslip_zones').run();
+    db.prepare(`INSERT INTO payslip_zones (id, model_id, document_id, x, y, width, height) VALUES
+      ('z1', 'm1', 'd1', 10, 40, 30, 5), ('z2', 'm1', 'd2', 10, 5, 30, 5)`).run();
+    provider.reply = 'Le premier bloc est le **Salaire de base** : le montant de votre contrat.';
+    const data = await ask('C’est quoi le premier bloc ?', { kind: 'fiche', id: 'm1' });
+    const last = provider.requests[0].body.messages.at(-1).content;
+    assert.match(last, /Fiche de paie interactive « Cadre »/);
+    assert.match(last, /1\. Salaire de base/);
+    assert.doesNotMatch(last, /Prime de nuit|SECRET/);
+    assert.deepEqual(data.sources.map((s) => s.url), ['/explications#d1']);
+  });
+
+  test('liste ou page inconnue : une question hors sujet n’appelle toujours pas le service', async () => {
+    assert.equal((await ask('Quelle est la capitale de l’Italie ?', { kind: 'explications' })).answer, UNKNOWN_ANSWER);
+    assert.equal((await ask('Quelle est la capitale de l’Italie ?', { kind: 'nimporte', id: 'x' })).answer, UNKNOWN_ANSWER);
+    assert.equal(provider.requests.length, 0);
   });
 });

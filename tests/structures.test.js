@@ -456,6 +456,138 @@ describe('fiches de paie multiples', () => {
   });
 });
 
+describe('fiche de paie : téléchargement et import', () => {
+  // Une vraie image PNG de 1 × 1 pixel.
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const fileForm = (content, filename, fields = {}) => {
+    const form = new FormData();
+    form.append('file', new Blob([content]), filename);
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    return form;
+  };
+  /** Fiche « Cadre » de la crèche : un bloc commun, un bloc de la crèche. */
+  function cadre() {
+    fs.writeFileSync(path.join(app.uploadsDir, 'cadre.png'), PNG);
+    const model = app.actions.createModel({ name: 'Cadre', structureId: ids.s1 });
+    app.actions.updateModel(model.id, { imageUrl: '/uploads/cadre.png' });
+    app.actions.createZone({ model_id: model.id, document_id: ids.d0, x: 10, y: 20, width: 30, height: 4 });
+    app.actions.createZone({ model_id: model.id, document_id: ids.d1, x: 10, y: 30, width: 30, height: 4 });
+    return model;
+  }
+  const exportOf = async (id, jar, query = '') => {
+    const res = await fetch(`${app.base}/api/payslip-models/${id}/export${query}`, {
+      headers: { cookie: Object.entries(jar || {}).map(([k, v]) => `${k}=${v}`).join('; '), 'x-forwarded-for': '203.0.113.40' },
+    });
+    return { status: res.status, headers: res.headers, buffer: Buffer.from(await res.arrayBuffer()) };
+  };
+
+  test('télécharger : la page HTML (image, blocs, liens) ou l’image seule, avec les droits de l’admin', async () => {
+    const model = cadre();
+    const alice = await loginAs('alice');
+    const page = await exportOf(model.id, alice);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    assert.match(page.headers.get('content-disposition'), /attachment; filename="fiche-de-paie-cadre\.html"/);
+    const html = page.buffer.toString('utf8');
+    assert.match(html, new RegExp(`/explications#${ids.d0}"`));
+    assert.match(html, /Prime crèche/);
+    assert.match(html, /Content-Security-Policy" content="default-src 'none'/);
+    assert.ok(html.includes(PNG.toString('base64')));
+
+    const image = await exportOf(model.id, alice, '?only=image');
+    assert.equal(image.status, 200);
+    assert.match(image.headers.get('content-disposition'), /fiche-de-paie-cadre\.png/);
+    assert.ok(image.buffer.equals(PNG));
+
+    assert.equal((await exportOf(model.id, await loginAs('bob'))).status, 403, 'fiche d’une autre structure');
+    assert.equal((await exportOf(model.id, {})).status, 401, 'visiteur');
+    assert.equal((await exportOf(ids.def, await loginAs('bob'))).status, 400, 'fiche par défaut sans image : message clair');
+  });
+
+  test('un titre piégé reste du texte, et revient tel quel à l’import', async () => {
+    const model = cadre();
+    const trap = 'Net </script><script>alert(1)</script> & « payé »';
+    app.actions.updateDocument(ids.d0, { title: trap });
+    const html = (await exportOf(model.id, await loginAs('chef'))).buffer.toString('utf8');
+    assert.ok(!html.includes('<script>alert'));
+    assert.equal(html.match(/<script/g).length, 1, 'seul le bloc de données');
+    const read = await call('/api/payslip-models/import', { method: 'POST', jar: await loginAs('chef'), form: fileForm(html, 'f.html', { dryRun: '1', structureId: ids.s1 }) });
+    assert.equal(read.json.blocks[0].title, trap);
+    assert.equal(read.json.blocks[0].documentId, ids.d0);
+  });
+
+  test('importer : explications retrouvées, choix de l’admin, nouvelle fiche avec image et zones', async () => {
+    const model = cadre();
+    const chef = await loginAs('chef');
+    const html = (await exportOf(model.id, chef)).buffer;
+
+    // Pour le centre social, « Prime crèche » (propre à la crèche) n'est pas retrouvée.
+    const preview = await call('/api/payslip-models/import', { method: 'POST', jar: chef, form: fileForm(html, 'f.html', { dryRun: '1', structureId: ids.s3 }) });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.json.name, 'Cadre');
+    assert.deepEqual(preview.json.blocks.map((b) => [b.title, b.documentId, b.sure]), [['Salaire de base', ids.d0, true], ['Prime crèche', null, false]]);
+    assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM payslip_models').get().n, 2, 'l’aperçu ne crée rien');
+
+    const done = await call('/api/payslip-models/import', {
+      method: 'POST', jar: chef, form: fileForm(html, 'f.html', { structureId: ids.s3, name: 'Cadre (copie)', links: JSON.stringify([ids.d0, '']) }),
+    });
+    assert.equal(done.status, 201);
+    assert.equal(done.json.zones, 1);
+    assert.equal(done.json.skipped, 1);
+    assert.equal(done.json.model.name, 'Cadre (copie)');
+    assert.equal(done.json.model.structureId, ids.s3);
+    const stored = path.join(app.uploadsDir, done.json.model.imageUrl.replace('/uploads/', ''));
+    assert.ok(fs.readFileSync(stored).equals(PNG));
+    const zones = app.actions.listZones(done.json.model.id);
+    assert.deepEqual(zones.map((z) => [z.document_id, z.x, z.y, z.width, z.height]), [[ids.d0, 10, 20, 30, 4]]);
+
+    // L'admin de la crèche importe pour la crèche : les deux blocs sont retrouvés seuls.
+    const alice = await loginAs('alice');
+    const own = await call('/api/payslip-models/import', { method: 'POST', jar: alice, form: fileForm(html, 'f.html', { structureId: ids.s1 }) });
+    assert.equal(own.status, 201);
+    assert.equal(own.json.zones, 2);
+    assert.equal((await call('/api/payslip-models/import', { method: 'POST', jar: alice, form: fileForm(html, 'f.html', { structureId: ids.s2 }) })).status, 403);
+    assert.equal((await call('/api/payslip-models/import', { method: 'POST', jar: alice, form: fileForm(html, 'f.html') })).status, 403, 'fiche par défaut : comptes admin');
+  });
+
+  test('retrouver par le titre quand l’identifiant change ; titre différent : à vérifier', async () => {
+    const model = cadre();
+    const chef = await loginAs('chef');
+    const html = (await exportOf(model.id, chef)).buffer.toString('utf8');
+    const other = html.replaceAll(ids.d0, 'id-d-un-autre-clearDoc');
+    const a = await call('/api/payslip-models/import', { method: 'POST', jar: chef, form: fileForm(other, 'f.html', { dryRun: '1', structureId: ids.s1 }) });
+    assert.deepEqual([a.json.blocks[0].documentId, a.json.blocks[0].sure], [ids.d0, true]);
+    const renamed = html.replace('"title":"Salaire de base"', '"title":"Ancien nom"');
+    const b = await call('/api/payslip-models/import', { method: 'POST', jar: chef, form: fileForm(renamed, 'f.html', { dryRun: '1', structureId: ids.s1 }) });
+    assert.deepEqual([b.json.blocks[0].documentId, b.json.blocks[0].sure, b.json.blocks[0].documentTitle], [ids.d0, false, 'Salaire de base']);
+  });
+
+  test('image seule : nouvelle fiche sans bloc ; fichier inconnu ou abîmé refusé sans rien laisser', async () => {
+    const chef = await loginAs('chef');
+    const img = await call('/api/payslip-models/import', { method: 'POST', jar: chef, form: fileForm(PNG, 'Fiche_apprenti.png') });
+    assert.equal(img.status, 201);
+    assert.equal(img.json.model.name, 'Fiche apprenti');
+    assert.equal(img.json.zones, 0);
+
+    const model = cadre();
+    const html = (await exportOf(model.id, chef)).buffer.toString('utf8');
+    const before = fs.readdirSync(app.uploadsDir).length;
+    const text = await call('/api/payslip-models/import', { method: 'POST', jar: chef, form: fileForm('bonjour', 'notes.txt') });
+    assert.equal(text.status, 400);
+    assert.match(text.json.error, /Fichier non reconnu/);
+    const broken = html.replace(/"blocks":\[/, '"blocks":[{oups');
+    assert.equal((await call('/api/payslip-models/import', { method: 'POST', jar: chef, form: fileForm(broken, 'f.html') })).status, 400);
+    // Un bloc lié à l'explication d'une autre structure : refusé, ni fiche ni image ajoutée.
+    const count = app.db.prepare('SELECT COUNT(*) AS n FROM payslip_models').get().n;
+    const files = fs.readdirSync(app.uploadsDir).length;
+    const wrong = await call('/api/payslip-models/import', { method: 'POST', jar: chef, form: fileForm(html, 'f.html', { structureId: ids.s1, links: JSON.stringify([ids.d2, ids.d1]) }) });
+    assert.equal(wrong.status, 400);
+    assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM payslip_models').get().n, count);
+    assert.equal(fs.readdirSync(app.uploadsDir).length, files);
+    assert.equal(files, before, 'aucun fichier laissé par les envois refusés');
+  });
+});
+
 describe('documents PDF', () => {
   test('un admin de structure envoie des PDF pour la sienne seulement', async () => {
     const jar = await loginAs('alice');

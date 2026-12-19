@@ -17,6 +17,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
 import { usePayslipData } from '@/hooks/usePayslipData';
 import { useCategories } from '@/hooks/useCategories';
+import { useDeclarePage } from '@/lib/openPage';
 import { PayslipItem } from '@/types/payslip';
 import { createDocument, updateDocument, deleteDocument } from '@/config/apiConfig';
 
@@ -74,6 +75,7 @@ function App() {
     () => payslipItems.find(item => item.id === selectedItemId) ?? null,
     [selectedItemId, payslipItems]
   );
+  useDeclarePage(selectedItem ? 'explication' : 'explications', selectedItem?.title ?? 'Liste des explications', selectedItem?.id);
 
   const filteredItems = useMemo(() => {
     return payslipItems.filter(item => {

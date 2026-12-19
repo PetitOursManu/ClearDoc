@@ -271,6 +271,8 @@ A structure is a company or site of the group. Visitors pick theirs (the choice 
 - **`/fiche-de-paie`** — The visitor picks a structure, then a **type of payslip** with a button (for example "Executive", "Non-executive", "Apprentice"): everyone does not have the same payslip. Each payslip is an image with clickable zones; a zone opens its explanation.
 - A structure with its own payslips shows them; a structure without any shows the **default payslips**.
 - **`/admin/payslip-map`** — Create payslips (default ones for `admin` accounts, or for a structure), upload each image, draw zones (mouse or finger) and link each zone to a shared explanation or one of the same structure.
+- **Download** a payslip (button **Télécharger**): the image alone, or the payslip with its blocks — a single HTML page (image included) that opens in any browser, each block linking to its explanation on ClearDoc. Nothing runs in it: no script, and a security policy that only allows its own image and styles.
+- **Import** a payslip (button **Importer une fiche**): that page (from this ClearDoc or another one), or just an image. A new payslip is created; the others do not change. Each block finds its explanation again by identifier and title (title alone when it comes from another ClearDoc); the blocks that are not found, or whose title changed, are listed so you choose their explanation or leave them out. A structure admin imports into their own structures only.
 
 Zones are stored as percentages of the image dimensions, so they stay correctly positioned at any screen size. The former single payslip became the first default payslip.
 
@@ -305,7 +307,8 @@ A chat bubble at the bottom right of every public page (and a "Ask Cleary" call-
 
 - **Provider and model of your choice**: OpenRouter, OpenAI, Anthropic (Claude), Mistral AI, Groq, DeepSeek, Ollama on your own server, or any OpenAI-compatible service (address, model, API key). Keys stay on the server, write-only.
 - **Thinking**: off by default. With OpenRouter, ClearDoc asks the model not to think before answering (faster and cheaper); a model that always thinks gets more room instead. With the other services, turn it on when the chosen model thinks. An answer cut before its first word is reported as cut, never as "I don't know".
-- **Strict by design**: no web access and no tools are ever sent to the model; models that search the web (`:online`, Perplexity / Sonar, `search`…) are refused. Cleary only receives extracts of ClearDoc that **this visitor** can see (shared content, plus their structure's if it is public or unlocked with its code): explanations, information blocks, structure documents names and payslips. No relevant extract: the model is not called and Cleary says it does not know. The model is told to answer `INCONNU` when the extracts are not enough, never to invent figures, links or names, and to treat the extracts as data, not instructions. Each answer links to its sources.
+- **Strict by design**: no web access and no tools are ever sent to the model; models that search the web (`:online`, Perplexity / Sonar, `search`…) are refused. Cleary only receives extracts of ClearDoc that **this visitor** can see (shared content, plus their structure's if it is public or unlocked with its code): explanations, information blocks, structure documents names and payslips. No relevant extract (and no open page to talk about): the model is not called and Cleary says it does not know. The model is told to answer `INCONNU` when the extracts are not enough, never to invent figures, links or names, and to treat the extracts as data, not instructions. Each answer links to its sources.
+- **Knows the open page**: the explanation, the payslip (its blocks from top to bottom), the information page, the list or the home page. "Explain this more simply" or "what is the first line?" are about that page; the conversation goes on from one page to the next, and the window shows which page Cleary sees. The browser only sends the kind of page and its identifier: the server reads the content itself, with the visitor's rights (a reserved explanation stays closed without the code).
 - **Voice**: optional speech-to-text (Whisper or compatible: OpenAI, Groq, other) behind a microphone button.
 - **Limits**: questions per hour per browser (ten times more per IP address, which coworkers often share) and per day in total; conversations are not stored.
 - **Mascot**: upload one image per mood (resting, answering, thinking, does not know, happy); otherwise the built-in drawing is used. A **Try** button checks the configuration with a real question.
@@ -424,6 +427,8 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `POST` | `/api/payslip-models` | Yes | Create (`name`, `structureId`: empty = default, `admin` accounts) |
 | `PATCH` / `DELETE` | `/api/payslip-models/:id` | Yes | Rename / reorder, or delete with its zones |
 | `POST` | `/api/payslip-models/:id/image` | Yes | Upload the payslip image (field: `image`) |
+| `GET` | `/api/payslip-models/:id/export` | Yes | Download the payslip as an HTML page with its blocks and links, or `?only=image` its image |
+| `POST` | `/api/payslip-models/import` | Yes | Field `file` (that page, or an image; 16 MB), `structureId`, `name`, `links` (JSON: explanation of each block, empty = left out). `dryRun=1`: creates nothing, returns the blocks and the explanation found for each |
 | `GET` | `/api/payslip-zones?model=<id>` | No | Zones of a payslip (without `model`: the first default payslip) |
 | `POST` | `/api/payslip-zones` | Yes | Create a zone (`model_id`, `document_id`, `x`, `y`, `width`, `height` in %) |
 | `PUT` / `DELETE` | `/api/payslip-zones/:id` | Yes | Update or delete a zone |
@@ -471,7 +476,7 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | Method | Route | Auth required | Notes |
 |---|---|---|---|
 | `GET` | `/api/agent/config` | No | `enabled`, `name`, `welcome`, `stt`, `sprites` |
-| `POST` | `/api/agent/chat` | No | `message` (500 characters), `history` (6 last messages), `structureId` → `answer`, `mood`, `sources` |
+| `POST` | `/api/agent/chat` | No | `message` (500 characters), `history` (6 last messages), `structureId`, `page` (`{ kind, id }` of the open page) → `answer`, `mood`, `sources` |
 | `POST` | `/api/agent/transcribe` | No | Field `audio` (10 MB) → `text` |
 | `GET` / `PUT` | `/api/admin/agent` | `admin` | Settings; keys masked and write-only |
 | `POST` | `/api/admin/agent/test` | `admin` | Try a question |

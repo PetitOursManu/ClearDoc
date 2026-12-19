@@ -13,7 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { sanitizeRichHtml } from './security.js';
-import { isUploadedImage, uploadName } from './uploads.js';
+import { imageKind, isUploadedImage, uploadName } from './uploads.js';
 import { cleanPeriod, isShown, ScheduleError } from './schedule.js';
 import { STUDIO_PACKAGES } from '../services/videoStudio.js';
 
@@ -655,6 +655,82 @@ export function createAdminActions(o) {
     return { ok: true, id };
   }
 
+  /**
+   * De quoi télécharger une fiche : son image (lue sur le disque) et ses blocs.
+   * Un bloc dont l'explication est supprimée, ou réservée à une autre structure, est
+   * gardé sans lien ; le titre d'une explication réservée ne sort que pour un compte admin.
+   */
+  function payslipExport(id, { full = false } = {}) {
+    const row = getModel(id);
+    const file = uploadName(row.image_path);
+    if (!file) fail(400, 'model_image_missing', 'Cette fiche n’a pas encore d’image');
+    let buffer;
+    try { buffer = fs.readFileSync(path.join(uploadsDir, file)); } catch { fail(404, 'model_image_missing', 'L’image de cette fiche est introuvable sur le serveur'); }
+    const kind = imageKind(buffer);
+    if (!kind) fail(400, 'model_image_invalid', 'L’image de cette fiche n’est pas une image lisible (PNG, JPEG, GIF ou WebP)');
+    const blocks = listZones(id).map((z) => {
+      const where = { x: z.x, y: z.y, width: z.width, height: z.height };
+      if (!z.document_title) return { title: 'Explication supprimée', documentId: null, open: false, ...where };
+      if (z.blocked && !full) return { title: 'Explication réservée à une autre structure', documentId: null, open: false, ...where };
+      return { title: z.document_title, documentId: z.document_id, open: !z.blocked, ...where };
+    });
+    return { model: parseModel(row), image: { buffer, ...kind }, blocks };
+  }
+
+  const plainTitle = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+
+  /**
+   * Retrouve l'explication de chaque bloc d'une fiche importée, parmi celles qu'une fiche
+   * de cette structure peut ouvrir (communes, ou de la structure) : même identifiant et
+   * même titre, sinon même titre (celle de la structure d'abord), sinon même identifiant.
+   * `sure` : à faux, l'admin doit vérifier (titre différent, ou plusieurs au même titre).
+   */
+  function matchPayslipBlocks(blocks, structureId = null) {
+    const docs = db.prepare('SELECT id, title, structure_id FROM documents WHERE structure_id IS NULL OR structure_id = ?').all(structureId ?? '');
+    return blocks.map((b) => {
+      const byId = b.documentId ? docs.find((d) => d.id === b.documentId) : null;
+      const sameTitle = docs.filter((d) => plainTitle(d.title) === plainTitle(b.title))
+        .sort((a, c) => Number(Boolean(c.structure_id)) - Number(Boolean(a.structure_id)));
+      let doc = null;
+      let sure = false;
+      if (byId && plainTitle(byId.title) === plainTitle(b.title)) { doc = byId; sure = true; }
+      else if (sameTitle.length) { doc = sameTitle[0]; sure = sameTitle.length === 1 || (Boolean(sameTitle[0].structure_id) && !sameTitle[1].structure_id); }
+      else if (byId) doc = byId;
+      return { ...b, documentId: doc?.id ?? null, documentTitle: doc?.title ?? null, sure };
+    });
+  }
+
+  /**
+   * Crée une fiche depuis un fichier lu par readPayslipFile : l'image est enregistrée,
+   * puis la fiche et ses zones en une fois (rien ne reste si une étape échoue).
+   * `links[i]` : explication choisie par l'admin pour le bloc i (vide : bloc écarté) ;
+   * absent : celle retrouvée automatiquement.
+   */
+  function importModel({ name, structureId = null, image, blocks = [], links = null }) {
+    if (!image || !imageKind(image.buffer)) fail(400, 'model_image_invalid', 'Image illisible (PNG, JPEG, GIF ou WebP)');
+    const matched = matchPayslipBlocks(blocks, structureId);
+    const filename = `${uuidv4()}.${imageKind(image.buffer).ext}`;
+    const stored = path.join(uploadsDir, filename);
+    fs.writeFileSync(stored, image.buffer);
+    try {
+      return db.transaction(() => {
+        const model = createModel({ name, structureId });
+        updateModel(model.id, { imageUrl: `/uploads/${filename}` });
+        let zones = 0;
+        matched.forEach((b, i) => {
+          const chosen = Array.isArray(links) && links[i] !== undefined ? links[i] : b.documentId;
+          if (typeof chosen !== 'string' || !chosen) return;
+          createZone({ model_id: model.id, document_id: chosen, x: b.x, y: b.y, width: b.width, height: b.height });
+          zones += 1;
+        });
+        return { model: parseModel(getModelRow(model.id)), zones, skipped: matched.length - zones };
+      })();
+    } catch (err) {
+      fs.rmSync(stored, { force: true });
+      throw err;
+    }
+  }
+
   /** Image de la première fiche par défaut (ancienne fiche unique). */
   function payslipModelImage() {
     return defaultModel()?.image_path || null;
@@ -807,6 +883,7 @@ export function createAdminActions(o) {
     listPdfFiles, listPdfFilesFor, createPdfFile, renamePdfFile, deletePdfFile, listAssignments, assignPdf, unassignPdf,
     listModels, getModel, modelsForStructure, createModel, updateModel, deleteModel,
     listZones, createZone, updateZone, deleteZone, payslipModelImage, setDefaultModelImage,
+    payslipExport, matchPayslipBlocks, importModel,
     readMaskedSettings, saveSettings,
     remotionStatus, watermarkStatus, deleteWatermark,
     listVideos, getPendingVideo, publishVideo, discardVideo, deleteVideo,

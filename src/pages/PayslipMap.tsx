@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Navigate } from 'react-router-dom';
 import {
-  Loader2, Upload, Trash2, Pencil, X, AlertCircle, Image, Plus, Building2, Lock,
+  Loader2, Upload, Trash2, Pencil, X, AlertCircle, Image, Plus, Building2, Lock, Download, FileUp, FileCode2, CheckCircle2, ChevronDown,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,12 +10,16 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { DialogError } from '@/components/DialogError';
+import { PayslipImportDialog } from '@/components/admin/PayslipImportDialog';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   createPayslipZone, updatePayslipZone, deletePayslipZone, getAdminDocuments, getAdminPayslipModels,
   getAdminCompanies, getModelZones, createPayslipModel, updatePayslipModel, deletePayslipModel,
-  uploadPayslipModelImage, PayslipModel, PayslipZone, Structure,
+  uploadPayslipModelImage, downloadPayslipModel, PayslipModel, PayslipZone, Structure,
 } from '@/config/apiConfig';
 
 interface DrawRect { x: number; y: number; w: number; h: number; }
@@ -35,6 +39,11 @@ export function PayslipMap() {
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  // Fenêtre d'import : remontée à chaque ouverture (clé), pour repartir de zéro.
+  const [importKey, setImportKey] = useState(0);
+  const [importOpen, setImportOpen] = useState(false);
 
   // Dessin
   const [drawStart, setDrawStart] = useState<{ x: number; y: number } | null>(null);
@@ -207,6 +216,32 @@ export function PayslipMap() {
     }
   };
 
+  const download = async (only?: 'image') => {
+    if (!active) return;
+    setDownloading(true);
+    setError(null);
+    try {
+      await downloadPayslipModel(active.id, only);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Téléchargement impossible');
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const openImport = () => {
+    setError(null);
+    setNotice(null);
+    setImportKey(k => k + 1);
+    setImportOpen(true);
+  };
+
+  const imported = (model: PayslipModel, summary: string) => {
+    setModels(prev => [...prev, { ...model, editable: true }]);
+    setActiveId(model.id);
+    setNotice(summary);
+  };
+
   // ---- Zones ----
 
   const handleSaveZone = async () => {
@@ -276,6 +311,7 @@ export function PayslipMap() {
   if (!isAdmin) return <Navigate to="/admin/login" replace />;
 
   const canCreate = isFullAdmin || structures.some(s => canManage(s.id));
+  const ownStructures = structures.filter(s => canManage(s.id));
 
   return (
     <div className="w-full">
@@ -288,16 +324,29 @@ export function PayslipMap() {
             <button onClick={() => setError(null)} aria-label="Fermer"><X className="h-4 w-4" /></button>
           </div>
         )}
+        {notice && (
+          <div role="status" className="mb-6 flex items-center gap-2 text-sm text-emerald-800 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-800 rounded-md px-4 py-3">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span className="flex-1">{notice}</span>
+            <button onClick={() => setNotice(null)} aria-label="Fermer"><X className="h-4 w-4" /></button>
+          </div>
+        )}
 
         {/* Fiches */}
         <section className="mb-6 bg-card rounded-xl shadow-sm border border-border p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-semibold text-foreground">Fiches</h2>
             {canCreate && (
-              <Button size="sm" onClick={openCreateModel} className="gap-2">
-                <Plus className="h-4 w-4" />
-                Nouvelle fiche
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={openImport} className="gap-2">
+                  <FileUp className="h-4 w-4" />
+                  Importer une fiche
+                </Button>
+                <Button size="sm" onClick={openCreateModel} className="gap-2">
+                  <Plus className="h-4 w-4" />
+                  Nouvelle fiche
+                </Button>
+              </div>
             )}
           </div>
           {groups.map(g => (
@@ -346,6 +395,27 @@ export function PayslipMap() {
                   {structureName(active.structureId) ?? 'Fiche par défaut'}
                 </span>
               </h2>
+              {active.imageUrl && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button variant="outline" size="sm" disabled={downloading} className="gap-2">
+                      {downloading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                      Télécharger
+                      <ChevronDown className="h-3.5 w-3.5 opacity-70" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-72">
+                    <DropdownMenuItem onSelect={() => download('image')} className="items-start gap-3 py-2">
+                      <Image className="h-4 w-4 mt-0.5 shrink-0" />
+                      <span><span className="block font-medium">L’image seule</span><span className="block text-xs text-muted-foreground">Le fichier image de la fiche, sans les blocs</span></span>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => download()} className="items-start gap-3 py-2">
+                      <FileCode2 className="h-4 w-4 mt-0.5 shrink-0" />
+                      <span><span className="block font-medium">La fiche avec ses blocs</span><span className="block text-xs text-muted-foreground">Une page à ouvrir dans un navigateur : les blocs cliquables mènent aux explications. Elle se réimporte avec « Importer une fiche ».</span></span>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
               {editable ? (
                 <>
                   <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handleImageUpload} />
@@ -464,6 +534,16 @@ export function PayslipMap() {
           </>
         )}
       </main>
+
+      <PayslipImportDialog
+        key={importKey}
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        structures={ownStructures}
+        canDefault={isFullAdmin}
+        documents={documents}
+        onImported={imported}
+      />
 
       {/* Fiche : création / renommage */}
       <Dialog open={modelDialog !== null} onOpenChange={open => { if (!open) setModelDialog(null); }}>

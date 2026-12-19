@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import '@fontsource/nunito/400.css';
 import '@fontsource/nunito/600.css';
 import '@fontsource/nunito/700.css';
@@ -30,6 +30,7 @@ import { AdminExplanations } from './pages/admin/AdminExplanations.tsx';
 import { SiteSettingsPage } from './pages/admin/SiteSettingsPage.tsx';
 import { LoginJournal } from './pages/admin/LoginJournal.tsx';
 import { AdminLayout } from './components/admin/AdminLayout.tsx';
+import { AgentWidget } from './components/AgentWidget.tsx';
 import { LanguageProvider } from './contexts/LanguageContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider } from './contexts/AuthContext';
@@ -45,10 +46,13 @@ createRoot(document.getElementById('root')!).render(
           <AuthProvider>
             <StructureProvider>
             <Routes>
-              <Route path="/" element={<Home />} />
-              <Route path="/explications" element={<App />} />
-              <Route path="/fiche-de-paie" element={<InteractivePayslip />} />
-              <Route path="/informations" element={<InfoPage />} />
+              {/* Cleary est posée une seule fois : la discussion continue d'une page à l'autre. */}
+              <Route element={<><Outlet /><AgentWidget /></>}>
+                <Route path="/" element={<Home />} />
+                <Route path="/explications" element={<App />} />
+                <Route path="/fiche-de-paie" element={<InteractivePayslip />} />
+                <Route path="/informations" element={<InfoPage />} />
+              </Route>
               <Route path="/documents" element={<Navigate to="/informations" replace />} />
               <Route path="/admin/login" element={<AdminLogin />} />
               <Route path="/admin" element={<AdminLayout />}>

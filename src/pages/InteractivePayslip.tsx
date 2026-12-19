@@ -7,6 +7,7 @@ import { SiteLayout } from '@/components/site/SiteLayout';
 import { Cleary } from '@/components/Cleary';
 import { StructureBanner } from '@/components/site/StructureImage';
 import { useStructure } from '@/contexts/StructureContext';
+import { useDeclarePage } from '@/lib/openPage';
 import { getPayslipModels, PayslipModel } from '@/config/apiConfig';
 
 export function InteractivePayslip() {
@@ -37,6 +38,7 @@ export function InteractivePayslip() {
 
   const active = models.find(m => m.id === activeId) ?? null;
   const zones = active?.zones ?? [];
+  useDeclarePage('fiche', !active ? 'Fiche de paie interactive' : /fiche/i.test(active.name) ? active.name : `Fiche de paie « ${active.name} »`, active?.id);
 
   return (
     <SiteLayout>
