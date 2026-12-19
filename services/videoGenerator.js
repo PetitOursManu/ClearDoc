@@ -8,8 +8,8 @@
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
-import { generateStudioScenes, normalizeScenes, generateTimedAudio, generateStudioTSX } from './videoStudio.js';
-import { audioSeconds, isWav } from './audioDuration.js';
+import { generateStudioScenes } from './videoStudio.js';
+import { FIT_TSX, SCALES } from './videoLook.js';
 
 const FPS = 30;
 const WIDTH = 1920;
@@ -115,9 +115,6 @@ const THEMES = {
   },
 };
 
-/** Identifiants des thèmes vidéo (réglage VIDEO_THEME). */
-export const VIDEO_THEME_IDS = Object.keys(THEMES);
-
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
 
 // Luminance relative approximative d'une couleur hex (#rrggbb)
@@ -204,14 +201,8 @@ export function stripHtml(html) {
   return String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Durée d'un son (MP3 ou WAV) en images, plus une marge. Fichier illisible : estimée à 128 kbps. */
-export function audioToFrames(audio, fps = FPS, margin = FPS) {
-  const seconds = audioSeconds(audio) || audio.length / (128 * 1024 / 8);
-  return Math.ceil(seconds * fps - 1e-6) + margin;
-}
-
-/** Extension du fichier selon son contenu réel. */
-export const audioExtension = (audio) => (isWav(audio) ? 'wav' : 'mp3');
+/** Durée d'une voix en images, plus un silence. */
+export const framesOf = (seconds, silence = FPS) => Math.ceil(seconds * FPS - 1e-6) + silence;
 
 /** JSON écrit par l'IA, même entouré de texte ou d'un bloc ```json. */
 export function parseModelJson(content) {
@@ -295,8 +286,34 @@ Répondre UNIQUEMENT en JSON valide sans markdown :
   return scenes;
 }
 
-/** Scènes du moteur classique nettoyées, qu'elles viennent de l'IA ou de l'admin. */
-export function normalizeClassicScenes(raw) {
+/** L'IA refait ce qui s'affiche ; les voix (texte et son) restent celles des scènes données. */
+export async function restageClassicScenes({ titre, description, scenes, writeText }) {
+  const prompt = `Tu refais l'affichage d'une vidéo pédagogique sur la fiche de paie. La voix-off est déjà enregistrée : elle ne change pas.
+
+TITRE : ${titre}
+EXPLICATION : ${description}
+
+VOIX-OFF, scène par scène :
+${scenes.map((s, i) => `${i + 1}. ${s.voix}`).join('\n')}
+
+Pour chacune de ces ${scenes.length} scènes, dans le même ordre :
+- "titre" : 3 à 5 mots
+- "ecran" : l'idée clé affichée, 8 mots au plus
+- "icone" : un seul mot parmi : ${ALLOWED_ICONS.join(', ')}
+- "chiffre" : un nombre seulement s'il est dit par la voix ou écrit dans l'explication, sinon null
+- "suffixe" : l'unité du chiffre ("€", "%", "h"...) ou ""
+
+Aucun lien, aucun jugement. Réponds UNIQUEMENT en JSON, avec exactement ${scenes.length} scènes : {"scenes":[{"titre":"…","ecran":"…","icone":"wallet","chiffre":null,"suffixe":""}]}`;
+  const shown = parseModelJson(await writeText(prompt, { temperature: 0.6 }))?.scenes;
+  if (!Array.isArray(shown) || !shown.length) throw new Error('L’IA n’a rien proposé : réessayez, ou gardez l’affichage actuel');
+  return normalizeClassicScenes({ scenes: scenes.map((s, i) => ({ ...(shown[i] || s), voix: s.voix, audio: s.audio })) }, { edited: true });
+}
+
+/**
+ * Scènes du moteur classique nettoyées, qu'elles viennent de l'IA ou de l'admin.
+ * `edited` : scènes d'un projet, qui gardent leur voix (`audio`).
+ */
+export function normalizeClassicScenes(raw, { edited = false } = {}) {
   const scenes = Array.isArray(raw?.scenes) ? raw.scenes : [];
   return scenes.slice(0, 8).map((s, i) => {
     const voix = String(s?.voix || '').trim().slice(0, 1200);
@@ -316,27 +333,9 @@ export function normalizeClassicScenes(raw) {
       chiffre,
       suffixe,
       decimals,
+      ...(edited ? { audio: s?.audio || null } : {}),
     };
   }).filter(s => s.voix.length > 0);
-}
-
-// ============================================
-// ÉTAPE 2 — GÉNÉRATION AUDIO (ElevenLabs)
-// ============================================
-
-export async function generateAudio({ scenes, slug, speak, audioDir }) {
-  fs.mkdirSync(audioDir, { recursive: true });
-  const results = [];
-
-  for (const scene of scenes) {
-    const { audio } = await speak(scene.voix);
-    const filename = `${slug}_${scene.id}.${audioExtension(audio)}`;
-    const filepath = path.join(audioDir, filename);
-    fs.writeFileSync(filepath, audio);
-    results.push({ ...scene, filename, filepath, frames: audioToFrames(audio) });
-  }
-
-  return results;
 }
 
 // ============================================
@@ -345,23 +344,24 @@ export async function generateAudio({ scenes, slug, speak, audioDir }) {
 
 const WATERMARK_SIZES = { small: 90, medium: 140, large: 200 };
 
-// Construit le style CSS du watermark (coin fixe) à partir de position + taille.
-function resolveWatermarkStyle(watermark) {
-  const pos = watermark?.position || 'bottom-right';
-  const height = WATERMARK_SIZES[watermark?.size] || WATERMARK_SIZES.medium;
+// Construit le style CSS du logo (coin fixe) à partir de l'apparence.
+function resolveWatermarkStyle(look) {
+  const pos = look.wmPosition;
+  const height = WATERMARK_SIZES[look.wmSize];
   const vertical = pos.startsWith('top') ? 'top' : 'bottom';
   const horizontal = pos.endsWith('left') ? 'left' : 'right';
   return { position: 'absolute', [vertical]: 48, [horizontal]: 48, height, width: 'auto', opacity: 0.9, objectFit: 'contain' };
 }
 
-export function generateTSX({ titre, scenes, slug, videosDir, theme, watermark }) {
+/** `look` : resolveLook(…) (services/videoLook.js) ; `logo` : un logo est-il à incruster ? */
+export function generateTSX({ titre, scenes, slug, videosDir, theme, look, logo = false }) {
   fs.mkdirSync(videosDir, { recursive: true });
 
   const componentName = toPascalCase(slug);
-  const totalFrames = scenes.reduce((sum, s) => sum + s.frames, 0);
+  const totalFrames = scenes.reduce((sum, s) => sum + framesOf(s.audio.seconds), 0);
   const themeColors = theme || resolveTheme('cleardoc', null);
-  const watermarkEnabled = Boolean(watermark?.enabled);
-  const watermarkStyle = resolveWatermarkStyle(watermark);
+  const watermarkStyle = resolveWatermarkStyle(look);
+  const layout = { text: SCALES[look.textSize], h: look.textH === 'auto' ? 'centre' : look.textH, v: look.textV };
 
   // Pré-calcul des offsets de chaque scène pour éviter une accumulation mutable dans le rendu.
   // Le texte complet (voix) n'est PLUS affiché : seule la phrase courte "ecran" + une icône.
@@ -376,11 +376,11 @@ export function generateTSX({ titre, scenes, slug, videosDir, theme, watermark }
       suffixe: s.suffixe || '',
       decimals: (typeof s.decimals === 'number') ? s.decimals : 0,
       index: i,
-      frames: s.frames,
+      frames: framesOf(s.audio.seconds),
       from: acc,
-      file: s.filename,
+      file: s.audio.file,
     };
-    acc += s.frames;
+    acc += item.frames;
     return item;
   });
 
@@ -410,11 +410,12 @@ const VIDEO_TITLE = ${JSON.stringify(titre)};
 const THEME = ${JSON.stringify(themeColors, null, 2)};
 const ACCENT = ${JSON.stringify(themeColors.accent)};
 const TOTAL_FRAMES = ${totalFrames};
-const WATERMARK = ${watermarkEnabled};
+const WATERMARK = ${Boolean(logo)};
+const L = ${JSON.stringify(layout)};
 const WM_STYLE = ${JSON.stringify(watermarkStyle)};
 
 const clamp = { extrapolateLeft: 'clamp' as const, extrapolateRight: 'clamp' as const };
-
+${FIT_TSX}
 const formatNumber = (value: number, decimals: number) =>
   value.toLocaleString('fr-FR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 
@@ -519,17 +520,16 @@ const Scene: React.FC<{ scene: any; total: number }> = ({ scene, total }) => {
       style={{
         opacity: inOut,
         transform: \`translateX(\${slideX}px)\`,
-        padding: '70px 120px',
+        padding: '110px 120px',
         flexDirection: 'column',
-        justifyContent: 'center',
-        alignItems: 'center',
-        textAlign: 'center',
+        justifyContent: ALIGN[L.v],
+        alignItems: ALIGN[L.h],
       }}
     >
       <Audio src={staticFile(\`audio/\${file}\`)} />
 
       {/* Points de progression des scènes */}
-      <div style={{ position: 'absolute', top: 64, display: 'flex', gap: 10 }}>
+      <div style={{ position: 'absolute', top: 64, left: 0, right: 0, display: 'flex', justifyContent: 'center', gap: 10 }}>
         {Array.from({ length: total }).map((_, i) => (
           <div
             key={i}
@@ -543,6 +543,7 @@ const Scene: React.FC<{ scene: any; total: number }> = ({ scene, total }) => {
         ))}
       </div>
 
+      <Fit scale={L.text} h={L.h} v={L.v} height={860} width={1680} gap={0}>
       {/* Icône — forme & traitement selon le variant */}
       {THEME.iconKind === 'bare' ? (
         <div style={{ marginBottom: 40, opacity: iconOpacity, transform: \`translateY(\${float}px) scale(\${iconScale})\` }}>
@@ -628,7 +629,7 @@ const Scene: React.FC<{ scene: any; total: number }> = ({ scene, total }) => {
       )}
 
       {/* Texte court — révélation mot par mot (le texte complet reste dans l'audio) */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0 16px', maxWidth: 1500 }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: ALIGN[L.h], gap: '0 16px', maxWidth: 1500 }}>
         {words.map((w, i) => {
           const start = 24 + i * 4;
           const o = interpolate(frame, [start, start + 12], [0, 1], clamp);
@@ -652,6 +653,7 @@ const Scene: React.FC<{ scene: any; total: number }> = ({ scene, total }) => {
           );
         })}
       </div>
+      </Fit>
     </AbsoluteFill>
   );
 };
@@ -843,130 +845,8 @@ export function renderVideo({ componentName, engineDir, publicDir, output, quali
   });
 }
 
-// ============================================
-// ORCHESTRATEUR
-// ============================================
-
-/**
- * Pipeline complet de génération d'une vidéo pour un document.
- * @param {object} params
- * @param {object} params.doc       Ligne `documents` (id, title, description, ...)
- * @param {function} params.getSetting  (key) => string|null
- * @param {function} params.send    (step, message, progress) => void  (SSE)
- * @param {{ dir: string, status: () => { installed: boolean, missing: string[], installing: boolean } }} params.videoEngine  createVideoEngine(…)
- * @param {string} params.dataDir   Dossier des données (DATA_DIR)
- * @returns {Promise<{ videoUrl: string, slug: string }>}
- */
-/** Moteur choisi : celui de la demande, sinon le réglage, sinon « Studio 2027 ». */
-const engineOf = (engine, getSetting) => (['studio', 'classique'].includes(engine) ? engine : getSetting('VIDEO_ENGINE') || 'studio');
-
 /** Texte d'une vidéo (scènes et voix-off), écrit par l'IA à partir de l'explication. */
-export async function writeVideoScript({ doc, getSetting, ai, engine }) {
+export async function writeVideoScript({ doc, ai, engine }) {
   const source = { titre: doc.title || 'Document', description: stripHtml(doc.description), writeText: ai.writeText };
-  return engineOf(engine, getSetting) === 'studio' ? generateStudioScenes(source) : generateScenes(source);
-}
-
-/**
- * Vidéo d'une explication. `ai` : { writeText, speak } (server/videoAi.js). `script` :
- * scènes relues par l'admin ; sans elles, l'IA écrit le texte.
- */
-export async function generateVideoForDocument({ doc, getSetting, ai, script, send, videoEngine: installed, dataDir, theme, accentColor, quality, bg, engine, format, captions, mascot, transitions }) {
-  // Moteur présent et complet ? Vérifié avant de dépenser les crédits des services d'IA.
-  const state = installed.status();
-  if (state.installing) throw new Error('Le moteur vidéo est en cours d’installation. Réessayez dans quelques minutes.');
-  if (!state.installed) throw new Error('Le moteur vidéo n’est pas installé : installez-le dans l’onglet « Moteur ».');
-  if (state.missing.length) throw new Error(`Il manque ${state.missing.join(', ')} : mettez le moteur à jour dans l’onglet « Moteur ».`);
-  const engineDir = installed.dir;
-  const work = prepareWorkspace(engineDir, path.join(dataDir, 'branding', 'watermark.png'));
-  const { videosCodeDir, rootPath, audioDir, publicDir } = work;
-
-  // Thème : valeur de la requête > réglage en base > défaut
-  const themeId = theme || getSetting('VIDEO_THEME') || 'cleardoc';
-  const accent = accentColor || getSetting('VIDEO_ACCENT_COLOR') || null;
-  // Fond personnalisé : config de la requête, sinon réglages en base
-  const bgConfig = (bg && bg.mode) ? bg : {
-    mode: getSetting('VIDEO_BG_MODE') || 'theme',
-    color1: getSetting('VIDEO_BG_COLOR1') || '',
-    color2: getSetting('VIDEO_BG_COLOR2') || '',
-    angle: getSetting('VIDEO_BG_ANGLE') || '135',
-  };
-  const resolvedTheme = resolveTheme(themeId, accent, bgConfig);
-  const videoQuality = quality || getSetting('VIDEO_QUALITY') || 'high';
-
-  // Watermark : présence du fichier + position/taille en base
-  const watermark = {
-    enabled: work.watermark,
-    position: getSetting('VIDEO_WATERMARK_POSITION') || 'bottom-right',
-    size: getSetting('VIDEO_WATERMARK_SIZE') || 'medium',
-  };
-
-  const titre = doc.title || 'Document';
-  const slug = `${slugify(titre)}_${slugify(String(doc.id)).slice(0, 8)}`;
-  const render = async (componentName) => {
-    await renderVideo({ componentName, engineDir, publicDir, output: path.join(dataDir, 'videos', `${slug}.mp4`), quality: videoQuality });
-    fs.rmSync(work.root, { recursive: true, force: true });
-  };
-
-  send('fetch', `Document "${titre}" récupéré`, 10);
-
-  // Moteur « Studio 2027 » (par défaut) : Cleary animé, sous-titres, transitions, format vertical.
-  const videoEngine = engineOf(engine, getSetting);
-  /** Scènes relues par l'admin si elles sont là, sinon écrites par l'IA. */
-  const scenesFor = async (normalize) => {
-    if (!script) {
-      send('ai', 'Écriture du texte avec l’IA...', 20);
-      return writeVideoScript({ doc, getSetting, ai, engine: videoEngine });
-    }
-    const reviewed = normalize({ scenes: script });
-    if (!reviewed.length) throw new Error('Le texte relu est vide');
-    return reviewed;
-  };
-  if (videoEngine === 'studio') {
-    const flag = (v, key) => (v === undefined ? getSetting(key) !== '0' : Boolean(v));
-    const scenes = await scenesFor(normalizeScenes);
-    send('ai', `${scenes.length} scènes prêtes`, 35);
-    send('audio', 'Voix-off et minutage des mots...', 40);
-    const timed = await generateTimedAudio({ scenes, slug, speak: ai.speak, audioDir });
-    send('audio', 'Voix-off prête', 60);
-    send('tsx', 'Mise en scène...', 65);
-    const { componentName } = generateStudioTSX({
-      titre, scenes: timed, slug, videosDir: videosCodeDir,
-      options: {
-        format: format || getSetting('VIDEO_FORMAT') || 'landscape',
-        captions: flag(captions, 'VIDEO_CAPTIONS'),
-        mascot: flag(mascot, 'VIDEO_MASCOT'),
-        transitions: transitions || getSetting('VIDEO_TRANSITIONS') || 'dynamique',
-        accent: accent || '#E8744F',
-        watermark,
-      },
-    });
-    updateRoot({ videosDir: videosCodeDir, rootPath });
-    send('render', 'Rendu de la vidéo en cours (~2-4 min)...', 72);
-    await render(componentName);
-    send('render', 'Vidéo rendue', 90);
-    return { videoUrl: `/data/videos/${slug}.mp4`, slug };
-  }
-
-  // Étape 1 — Scènes
-  const scenes = await scenesFor(normalizeClassicScenes);
-  send('ai', `${scenes.length} scènes prêtes`, 35);
-
-  // Étape 2 — Voix-off
-  send('audio', 'Génération de la voix-off...', 40);
-  const scenesWithAudio = await generateAudio({ scenes, slug, speak: ai.speak, audioDir });
-  send('audio', 'Fichiers audio créés', 60);
-
-  // Étape 3 — Composant TSX + Root.tsx
-  send('tsx', 'Génération du composant vidéo...', 65);
-  const { componentName } = generateTSX({ titre, scenes: scenesWithAudio, slug, videosDir: videosCodeDir, theme: resolvedTheme, watermark });
-  updateRoot({ videosDir: videosCodeDir, rootPath });
-  send('tsx', 'Composant vidéo créé', 70);
-
-  // Étape 4 — Render (asynchrone, ne bloque pas la boucle d'événements)
-  send('render', 'Render vidéo en cours (~2-3 min)...', 75);
-  await render(componentName);
-  send('render', 'Vidéo rendue', 90);
-
-  const videoUrl = `/data/videos/${slug}.mp4`;
-  return { videoUrl, slug };
+  return engine === 'classique' ? generateScenes(source) : generateStudioScenes(source);
 }

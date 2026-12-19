@@ -292,6 +292,8 @@ Zones are stored as percentages of the image dimensions, so they stay correctly 
 
 **Admin → Vidéos** (`admin` accounts) turns an explanation into a short narrated video: the AI service of your choice writes the script, you review and correct it, the voice service of your choice reads it, Remotion renders the MP4 on the server (one click installs it from the same page; the server needs the Chromium libraries listed in `nixpacks.toml`). A generated video is only published after you watch and approve it.
 
+**Modify a video** (button on the preview before publishing, and on every published video): size and place of the text, size and place of the captions, captions over the logo, under it or clear of it, logo corner and size, style, colours, format, order of the sections, their texts. Three ways to remake it: keep the text and the voices (a voice is only read again when its text changed), let the AI redo what is shown on screen while keeping the audio, or redo everything. The published video stays online until the new one is approved, which then replaces it. For this, ClearDoc keeps the text, the sounds and the look of each video in `data/projets/` (part of the exports, deleted with the video); a video made before this feature must be redone once. The same look settings, in the **Apparence** tab, apply to the next videos.
+
 Two engines:
 
 - **Studio 2027** (default): varied scenes chosen by the AI — introduction, key idea with an icon, animated figure with a progress ring, **the line highlighted on an example payslip**, steps, summary — in the site's palette and fonts; **Cleary on screen, its mouth following the voice**, blinking and swaying; **word-by-word captions** timed by ElevenLabs (estimated if timings are unavailable); modern transitions (soft fades, dynamic slides and wipes, or creative clock wipe and flip); **landscape 16:9 or vertical 9:16** for phones; your watermark.
@@ -491,6 +493,8 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `GET` | `/api/admin/video-ai/voices` | `?provider=`: models and voices offered, French voices first |
 | `POST` | `/api/admin/video-ai/test-text`, `/test-voice` | Try the chosen service (text, or an audio file) |
 | `POST` | `/api/admin/videos/script/:documentId` | Script proposed by the AI, to review; sent back as `script` when creating the video |
+| `GET` | `/api/admin/videos/project?video=…` | Text, voice lengths and look of a video, to modify it (`null` when they were not kept) |
+| `POST` | `/api/admin/videos/remake/:documentId` | New version to approve: `videoUrl`, `mode` (`garder`, `affichage`, `tout`), `look`, `scenes` (progress as server-sent events) |
 
 ### Export and import (`admin` accounts only)
 

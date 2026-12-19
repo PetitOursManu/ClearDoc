@@ -43,5 +43,8 @@ function wavSeconds(buf) {
 
 export const isWav = (buf) => buf.length > 44 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WAVE';
 
+/** Extension du fichier selon son contenu réel. */
+export const audioExtension = (audio) => (isWav(audio) ? 'wav' : 'mp3');
+
 /** Durée en secondes, ou 0 si le fichier n'est pas lisible. */
 export const audioSeconds = (buf) => (isWav(buf) ? wavSeconds(buf) : mp3Seconds(buf));

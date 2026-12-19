@@ -6,6 +6,7 @@ import express from 'express';
 import { canGenerateVideos } from '../accounts.js';
 import { VideoAiError, describeVideoAi, saveVideoAi } from '../videoAi.js';
 import { writeVideoScript } from '../../services/videoGenerator.js';
+import { resolveLook } from '../../services/videoLook.js';
 import { isWav } from '../../services/audioDuration.js';
 
 const SAMPLE = 'Bonjour ! Le net à payer, c’est la somme que vous recevez sur votre compte à la fin du mois.';
@@ -59,7 +60,7 @@ export function createVideoAiRouter({ db, getSetting, setSetting, ai, requireFul
     const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.documentId);
     if (!doc) return res.status(404).json({ error: 'Explication introuvable' });
     try {
-      res.json({ scenes: await writeVideoScript({ doc, getSetting, ai, engine: req.body?.engine }) });
+      res.json({ scenes: await writeVideoScript({ doc, ai, engine: resolveLook(req.body, getSetting).engine }) });
     } catch (err) {
       // Réponse de l'IA inutilisable : le message est fait pour l'admin.
       throw err instanceof VideoAiError ? err : new VideoAiError(err.message, 502);

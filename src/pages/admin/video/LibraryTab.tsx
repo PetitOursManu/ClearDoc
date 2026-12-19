@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Download, ExternalLink, Film, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { Download, ExternalLink, Film, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -7,7 +7,7 @@ import { DialogError } from '@/components/DialogError';
 import { deleteVideo, GeneratedVideo } from '@/config/apiConfig';
 
 /** Vidéos publiées sur les explications. */
-export function LibraryTab({ videos, onDeleted, onRemake }: { videos: GeneratedVideo[]; onDeleted: (id: string) => void; onRemake: (id: string) => void }) {
+export function LibraryTab({ videos, onDeleted, onEdit }: { videos: GeneratedVideo[]; onDeleted: (id: string) => void; onEdit: (video: GeneratedVideo) => void }) {
   const [query, setQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const shown = videos.filter(v => v.title.toLowerCase().includes(query.trim().toLowerCase()));
@@ -42,9 +42,9 @@ export function LibraryTab({ videos, onDeleted, onRemake }: { videos: GeneratedV
             <div className="p-4 flex flex-col gap-3 flex-1">
               <p className="font-semibold leading-snug">{v.title || '(sans titre)'}</p>
               <div className="mt-auto flex flex-wrap gap-1.5">
+                <Button size="sm" className="gap-1.5" onClick={() => onEdit(v)}><SlidersHorizontal className="h-4 w-4" />Modifier</Button>
                 <Button asChild variant="outline" size="sm" className="gap-1.5"><Link to={`/explications#${v.documentId}`}><ExternalLink className="h-4 w-4" />Voir</Link></Button>
                 <Button asChild variant="outline" size="sm" className="gap-1.5"><a href={v.videoUrl} download><Download className="h-4 w-4" />Télécharger</a></Button>
-                <Button variant="outline" size="sm" className="gap-1.5" onClick={() => onRemake(v.documentId)}><RefreshCw className="h-4 w-4" />Refaire</Button>
                 <Button variant="ghost" size="sm" className="gap-1.5 text-red-700 dark:text-red-400" onClick={() => remove(v)}><Trash2 className="h-4 w-4" />Supprimer</Button>
               </div>
             </div>

@@ -23,7 +23,7 @@ import {
 } from './kosmyBoard.js';
 import { AdminActionError, isSecretSetting } from './adminActions.js';
 import { isActive, hasPassword } from './accounts.js';
-import { VIDEO_THEME_IDS } from '../services/videoGenerator.js';
+import { VIDEO_THEME_IDS } from '../services/videoLook.js';
 
 export const ADMIN_API_PATH = '/api/kosmy-board/admin';
 export const PROTOCOL = 'kosmy.board-admin.v1';

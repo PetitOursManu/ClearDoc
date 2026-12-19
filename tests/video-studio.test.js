@@ -11,8 +11,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  normalizeScenes, wordsFromAlignment, estimateWords, studioDuration, generateStudioTSX, generateTimedAudio, FPS,
+  normalizeScenes, wordsFromAlignment, estimateWords, studioDuration, generateStudioTSX, timeScenes, FORMATS, FPS,
 } from '../services/videoStudio.js';
+import { recordVoices } from '../services/videoProjects.js';
+import { resolveLook, studioLayout } from '../services/videoLook.js';
 import { prepareWorkspace, renderCommand } from '../services/videoGenerator.js';
 import { createVideoEngine, isNewer } from '../services/videoEngine.js';
 
@@ -69,8 +71,9 @@ describe('code généré', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cleardoc-studio-'));
     const evil = 'Titre `${process.exit(1)}` </script> "\' \\u2028';
     const scenes = normalizeScenes({ scenes: [{ type: 'intro', titre: evil, voix: evil, ecran: evil }] })
-      .map((s) => ({ ...s, filename: 'x.mp3', frames: 90, words: estimateWords(s.voix, 2) }));
-    const r = generateStudioTSX({ titre: evil, scenes, slug: 'test_evil', videosDir: dir, options: { format: 'portrait', transitions: 'pas-un-style', accent: 'red;} body{' } });
+      .map((s) => ({ ...s, audio: { file: 'x.mp3', seconds: 2, words: null } }));
+    const look = resolveLook({ format: 'portrait', transitions: 'pas-un-style', accent: 'red;} body{' });
+    const r = generateStudioTSX({ titre: evil, scenes, slug: 'test_evil', videosDir: dir, look, layout: studioLayout(look, FORMATS.portrait) });
     const code = fs.readFileSync(path.join(dir, 'test_evil.tsx'), 'utf-8');
     assert.equal(r.width, 1080);
     assert.equal(r.height, 1920);
@@ -78,7 +81,7 @@ describe('code généré', () => {
     assert.ok(code.includes(`const TITLE = ${JSON.stringify(evil)};`));
     assert.doesNotMatch(code, /\n[^"\n]*\$\{process\.exit/);
     assert.match(code, /"transitions":"dynamique"/);
-    assert.match(code, /"accent":"#E8744F"/);
+    assert.match(code, /"accent":"#dc2626"/);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -229,9 +232,9 @@ describe('voix-off', () => {
         words: wordsFromAlignment({ characters: 'Le net'.split(''), character_start_times_seconds: [0, 0.1, 0.2, 0.3, 0.4, 0.5], character_end_times_seconds: [0.1, 0.2, 0.3, 0.4, 0.5, 2.0] }),
       };
     };
-    const [s] = await generateTimedAudio({ scenes, slug: 'v', audioDir: dir, speak });
+    const [s] = timeScenes(await recordVoices({ scenes, name: 'v', dir, speak }));
     assert.deepEqual(said, ['Le net']);
-    assert.equal(fs.readFileSync(path.join(dir, s.filename), 'utf-8'), 'ID3fake');
+    assert.equal(fs.readFileSync(path.join(dir, s.audio.file), 'utf-8'), 'ID3fake');
     assert.equal(s.frames, Math.ceil(2.0 * FPS) + 24);
     assert.deepEqual(s.words.map((w) => w.text), ['Le', 'net']);
     fs.rmSync(dir, { recursive: true, force: true });
@@ -239,7 +242,7 @@ describe('voix-off', () => {
 
   test('sans horodatage : mots estimés', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cleardoc-audio-'));
-    const [s] = await generateTimedAudio({ scenes, slug: 'v', audioDir: dir, speak: async () => ({ audio: Buffer.alloc(32000), words: null }) });
+    const [s] = timeScenes(await recordVoices({ scenes, name: 'v', dir, speak: async () => ({ audio: Buffer.alloc(32000), words: null }) }));
     assert.ok(s.frames > 24);
     assert.equal(s.words.length, 2);
     fs.rmSync(dir, { recursive: true, force: true });

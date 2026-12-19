@@ -714,6 +714,9 @@ export interface VoiceModel { id: string; label: string; voices: { id: string; l
 
 /** Une scène du texte d'une vidéo (champs selon le moteur). */
 export interface VideoScene {
+  /** Modification : place dans la vidéo d'origine, et durée de sa voix (null : à refaire). */
+  source?: number;
+  seconds?: number | null;
   type?: string;
   titre: string;
   voix: string;
@@ -753,6 +756,11 @@ export async function testVideoVoice(): Promise<Blob> {
 
 export async function writeVideoScript(documentId: string, engine: string): Promise<{ scenes: VideoScene[] }> {
   return fetchForMutation(`${API_CONFIG.adminVideosUrl}/script/${documentId}`, { method: 'POST', body: JSON.stringify({ engine }) }, VIDEO_AI_TIMEOUT);
+}
+
+/** Texte et apparence d'une vidéo, pour la modifier ; `project` null si ClearDoc ne les a pas gardés. */
+export async function getVideoProject(videoUrl: string): Promise<{ project: { look: Record<string, string | number | boolean>; scenes: VideoScene[] } | null }> {
+  return fetchForMutation(`${API_CONFIG.adminVideosUrl}/project?video=${encodeURIComponent(videoUrl)}`, { method: 'GET' });
 }
 
 export async function getPendingVideo(): Promise<{ pending: PendingVideo | null; rendering?: boolean }> {
