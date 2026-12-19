@@ -106,6 +106,27 @@ describe('options du site', () => {
     assert.equal((await call('/api/admin/site-settings', { method: 'PUT', cookie: chef, body: { showGithubLink: 'oui' } })).status, 400);
   });
 
+  test('image d’accueil : une image envoyée ici seulement, retirable', async () => {
+    const cookie = await login('chef');
+    const put = (body) => call('/api/admin/site-settings', { method: 'PUT', cookie, body });
+    const shown = async () => (await (await call('/api/site-settings')).json());
+    assert.equal((await shown()).homeImage, '');
+    assert.equal((await shown()).showHomeMascot, true);
+    for (const homeImage of ['https://ailleurs.example/x.png', '/uploads/fiche.pdf', 'javascript:alert(1)', { a: 1 }]) {
+      assert.equal((await put({ homeImage })).status, 400);
+    }
+    assert.equal((await put({ homeImage: '/uploads/accueil.webp', homeImageAlt: 'Deux collègues', showHomeMascot: false })).status, 200);
+    assert.deepEqual((({ homeImage, homeImageAlt, showHomeMascot }) => ({ homeImage, homeImageAlt, showHomeMascot }))(await shown()),
+      { homeImage: '/uploads/accueil.webp', homeImageAlt: 'Deux collègues', showHomeMascot: false });
+    assert.equal((await put({ homeImage: '' })).status, 200);
+    assert.equal((await shown()).homeImage, '');
+
+    // Archive importée avec une image d'ailleurs : ignorée, et les options restent modifiables.
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('SITE_SETTINGS', ?)").run(JSON.stringify({ homeImage: 'https://ailleurs.example/x.png' }));
+    assert.equal((await shown()).homeImage, '');
+    assert.equal((await put(await shown())).status, 200);
+  });
+
   test('année du pied de page', () => {
     assert.equal(footerYearOf({ footerYear: 'auto' }, new Date('2027-03-01')), '2027');
     assert.equal(footerYearOf({ footerYear: '2026' }), '2026');

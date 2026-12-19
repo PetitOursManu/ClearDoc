@@ -79,7 +79,7 @@ before(async () => {
   B = await instance('b');
   // Contenu de A
   A.db.prepare("INSERT INTO categories (id, title) VALUES ('salaire', 'Salaire')").run();
-  A.db.prepare("INSERT INTO companies (id, name, visibility, access_code) VALUES ('c1', 'Lutins', 'code', 'Bienvenue 2027')").run();
+  A.db.prepare("INSERT INTO companies (id, name, visibility, access_code, image_path) VALUES ('c1', 'Lutins', 'code', 'Bienvenue 2027', '/uploads/photo.png')").run();
   A.db.prepare("INSERT INTO documents (id, title, description, structure_id, image_path) VALUES ('d1', 'Prime', '<p>ok</p>', 'c1', '/uploads/photo.png')").run();
   A.db.prepare("INSERT INTO pdf_files (id, name, filename, structure_id) VALUES ('p1', 'Planning', '/uploads/planning.pdf', 'c1')").run();
   A.db.prepare("INSERT INTO company_pdfs (company_id, pdf_id) VALUES ('c1', 'p1')").run();
@@ -136,6 +136,7 @@ describe('aller-retour A → B', () => {
 
     assert.deepEqual(B.db.prepare('SELECT id FROM categories').all().map((r) => r.id), ['salaire']);
     assert.equal(B.db.prepare("SELECT access_code FROM companies WHERE id = 'c1'").get().access_code, 'Bienvenue 2027');
+    assert.equal(B.db.prepare("SELECT image_path FROM companies WHERE id = 'c1'").get().image_path, '/uploads/photo.png');
     assert.equal(B.db.prepare("SELECT title FROM info_blocks").get().title, 'Paie');
     assert.equal(B.db.prepare("SELECT value FROM settings WHERE key = 'AI_API_KEY'").get().value, 'sk-secret-b', 'clé de B gardée');
     assert.equal(B.db.prepare("SELECT value FROM settings WHERE key = 'VIDEO_THEME'").get().value, 'noir');

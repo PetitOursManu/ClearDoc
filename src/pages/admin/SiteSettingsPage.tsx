@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Switch } from '@/components/ui/switch';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AdminPageHeader } from '@/components/admin/AdminLayout';
+import { ImageField } from '@/components/admin/ImageField';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 import { saveSiteSettings, SiteSettings } from '@/config/apiConfig';
@@ -63,7 +64,7 @@ export function SiteSettingsPage() {
     <form onSubmit={save} className="px-4 py-8 max-w-3xl mx-auto">
       <AdminPageHeader
         title="Apparence et options"
-        description="Ce que les visiteurs voient sur le site : fonctionnalités affichées ou masquées, pied de page."
+        description="Ce que les visiteurs voient sur le site : fonctionnalités affichées ou masquées, image d’accueil, pied de page."
         actions={
           <Button type="submit" disabled={saving} className="gap-2">
             {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
@@ -96,6 +97,32 @@ export function SiteSettingsPage() {
               </li>
             ))}
           </ul>
+        </section>
+
+        <section className={SECTION}>
+          <h2 className="font-semibold text-lg">Image de la page d’accueil</h2>
+          <ImageField
+            id="opt-home-image"
+            label="Image à droite du titre"
+            help="Elle remplace l’exemple de bulletin de salaire. JPG, PNG, GIF ou WebP, 10 Mo au plus. Pensez à enregistrer."
+            value={draft.homeImage || null}
+            onChange={url => set('homeImage', url ?? '')}
+            removeLabel="Remettre l’exemple de bulletin"
+          />
+          {draft.homeImage && (
+            <div className="space-y-1.5">
+              <Label htmlFor="opt-home-alt">Description de l’image (facultatif)</Label>
+              <Input id="opt-home-alt" value={draft.homeImageAlt} onChange={e => set('homeImageAlt', e.target.value)} maxLength={200} placeholder="Ex. : deux collègues qui lisent une fiche de paie" />
+              <p className="text-xs text-muted-foreground">Lue aux personnes malvoyantes. Laissez vide si l’image est seulement décorative.</p>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <Label htmlFor="opt-home-mascot" className="text-sm font-medium">Cleary sur l’image</Label>
+              <p className="text-xs text-muted-foreground mt-0.5">La mascotte, en bas à droite de l’image.</p>
+            </div>
+            <Switch id="opt-home-mascot" checked={draft.showHomeMascot} onCheckedChange={v => set('showHomeMascot', v)} />
+          </div>
         </section>
 
         <section className={SECTION}>

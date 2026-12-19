@@ -54,6 +54,7 @@ export function migrateStructures(db) {
     ['description', "TEXT NOT NULL DEFAULT ''"],
     ['color', 'TEXT DEFAULT NULL'],
     ['logo_path', 'TEXT DEFAULT NULL'],
+    ['image_path', 'TEXT DEFAULT NULL'],
     ['visibility', `TEXT NOT NULL DEFAULT '${VISIBILITY.PUBLIC}'`],
     ['access_code', 'TEXT DEFAULT NULL'],
     ['access_version', 'INTEGER NOT NULL DEFAULT 0'],

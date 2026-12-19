@@ -138,14 +138,14 @@ Explanations can still be edited in place from the public list (Edit / Delete bu
 
 ### Appearance and options
 
-`admin` accounts choose what visitors see: the language button, the dark-mode button, the interactive payslip and the information pages, the Cleary agent, the "figures are examples" notice, the GitHub link (in the footer, with its address), the subtitle, the default language, and the footer: copyright year (automatic or a chosen year / period such as `2024-2027`) and text.
+`admin` accounts choose what visitors see: the language button, the dark-mode button, the interactive payslip and the information pages, the Cleary agent, the picture of the home page (an uploaded image instead of the example payslip, with or without Cleary), the "figures are examples" notice, the GitHub link (in the footer, with its address), the subtitle, the default language, and the footer: copyright year (automatic or a chosen year / period such as `2024-2027`) and text.
 
 ### Two kinds of admin accounts
 
 | Role | What it manages |
 |---|---|
 | `admin` | Everything: shared explanations, categories, default payslips, the shared PDF library, structures, accounts, videos, settings, Kosmy Board |
-| `structure_admin` | Only the content of its structures: their own explanations, payslips and PDFs, and their settings (name, colour, logo, access code). Shared content is read-only for it |
+| `structure_admin` | Only the content of its structures: their own explanations, payslips and PDFs, and their settings (name, colour, logo, picture, access code). Shared content is read-only for it |
 
 Every rule is checked by the server, whatever the interface.
 
@@ -280,7 +280,7 @@ Zones are stored as percentages of the image dimensions, so they stay correctly 
 
 - **`/documents`** — Public page where visitors pick their structure and open its PDFs (a reserved structure asks for its code; the PDF files themselves are protected too).
 - **`/admin/pdf-manager`** — Structures and documents:
-  - `admin` accounts create and delete structures; every admin sets up their structures (name, description, colour, logo, access code)
+  - `admin` accounts create and delete structures; every admin sets up their structures (name, description, colour, logo, access code, and a picture shown across the public site: header, choice card, banner of the explanations, payslip and information pages)
   - Upload PDF files (up to 20 MB each) to the **shared library** (`admin` accounts) or **only for one structure**
   - Expand a PDF to choose the structures that see it (a structure's own PDF only goes to that structure)
 
@@ -435,7 +435,7 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `POST` | `/api/companies/:id/unlock` | No | `code`: opens a reserved structure in this browser for 30 days |
 | `GET` | `/api/admin/companies` | Yes | Structures the account manages, with their code and content counts |
 | `POST` | `/api/companies` | `admin` | Create a structure |
-| `PATCH` | `/api/companies/:id` | Yes (its admins) | `name`, `description`, `color`, `logoUrl`, `visibility` (`public` / `code`), `accessCode`, `sortOrder` (`admin` accounts) |
+| `PATCH` | `/api/companies/:id` | Yes (its admins) | `name`, `description`, `color`, `logoUrl`, `imageUrl`, `visibility` (`public` / `code`), `accessCode`, `sortOrder` (`admin` accounts) |
 | `DELETE` | `/api/companies/:id` | `admin` | 409 while it still has its own content |
 | `GET` | `/api/pdf-files` | No / Yes | `?company_id=` for visitors (403 `locked` without the code); without it, admins only |
 | `POST` | `/api/pdf-files/upload` | Yes | Field `pdf` (max 20 MB), `name`, `structureId` (empty = shared library, `admin` accounts) |

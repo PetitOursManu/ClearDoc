@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { UnlockDialog } from '@/components/StructurePicker';
 import { SiteLayout } from '@/components/site/SiteLayout';
 import { Cleary } from '@/components/Cleary';
+import { StructureBanner } from '@/components/site/StructureImage';
 import { useStructure } from '@/contexts/StructureContext';
 import { getPayslipModels, PayslipModel } from '@/config/apiConfig';
 
@@ -39,8 +40,8 @@ export function InteractivePayslip() {
 
   return (
     <SiteLayout>
-
       <div className="px-4 sm:px-6 py-8 max-w-5xl mx-auto">
+        <StructureBanner className="mb-8" />
         <div className="mb-6 text-center">
           <h1 className="font-display text-3xl xs:text-4xl sm:text-5xl font-semibold mb-3">
             Fiche de paie interactive

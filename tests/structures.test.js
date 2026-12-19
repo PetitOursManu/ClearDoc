@@ -306,6 +306,29 @@ describe('structures', () => {
     assert.deepEqual(list.json.companies.map((c) => c.id), [ids.s1]);
   });
 
+  test('image de la structure : une image envoyée ici seulement, visible de tous, jamais effacée par erreur', async () => {
+    const jar = await loginAs('alice');
+    const set = (imageUrl) => call(`/api/companies/${ids.s1}`, { method: 'PATCH', jar, body: { imageUrl } });
+    for (const bad of ['/uploads/planning.pdf', '/uploads/page.html', 'https://ailleurs.example/suivi.png', 'javascript:alert(1)', '/uploads/../x.png']) {
+      assert.equal((await set(bad)).status, 400, bad);
+    }
+    assert.equal((await call(`/api/companies/${ids.s2}`, { method: 'PATCH', jar, body: { imageUrl: '/uploads/creche.webp' } })).status, 403);
+
+    const file = path.join(app.uploadsDir, 'creche.webp');
+    fs.writeFileSync(file, 'x');
+    assert.equal((await set('/uploads/creche.webp')).json.imageUrl, '/uploads/creche.webp');
+    await call(`/api/companies/${ids.s1}`, { method: 'PATCH', jar, body: { color: '#f97316' } });
+    const shown = async () => (await call('/api/companies')).json.companies.find((c) => c.id === ids.s1).imageUrl;
+    assert.equal(await shown(), '/uploads/creche.webp', 'gardée quand on change autre chose');
+
+    const doc = await call('/api/documents', { method: 'POST', jar, body: { title: 'T', structureId: ids.s1, imageUrl: '/uploads/creche.webp' } });
+    assert.equal((await call(`/api/documents/${doc.json.id}`, { method: 'DELETE', jar })).status, 200);
+    assert.equal(fs.existsSync(file), true, 'encore utilisée par la structure');
+
+    assert.equal((await set(null)).json.imageUrl, null);
+    assert.equal(await shown(), null);
+  });
+
   test('protéger sans code, ou un code trop court : refusé', async () => {
     const jar = await loginAs('chef');
     assert.equal((await call(`/api/companies/${ids.s3}`, { method: 'PATCH', jar, body: { visibility: 'code' } })).status, 400);

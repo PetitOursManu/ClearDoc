@@ -12,6 +12,7 @@ import { SiteFooter } from '@/components/SiteFooter';
 import { UnlockDialog } from '@/components/StructurePicker';
 import { ClearDocLogo } from '@/components/ClearDocLogo';
 import { AgentWidget } from '@/components/AgentWidget';
+import { StructureThumb } from '@/components/site/StructureImage';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
 import { useSiteSettings } from '@/contexts/SiteSettingsContext';
@@ -47,17 +48,25 @@ export function StructureCards({ onChosen, compact = false }: { onChosen?: (s: S
                 type="button"
                 onClick={() => choose(s)}
                 aria-pressed={selected}
-                className={`w-full h-full text-left rounded-3xl border-[3px] p-4 sm:p-5 flex flex-col gap-2 transition text-ink focus:outline-none focus-visible:ring-4 focus-visible:ring-coral/40 ${
+                className={`w-full h-full overflow-hidden text-left rounded-3xl border-[3px] p-4 sm:p-5 flex flex-col gap-2 transition text-ink focus:outline-none focus-visible:ring-4 focus-visible:ring-coral/40 ${
                   compact ? 'min-h-[96px]' : 'min-h-[150px] sm:min-h-[176px]'
                 } ${selected ? 'border-forest ring-4 ring-forest/20' : 'border-transparent hover:border-sand'}`}
                 style={{ backgroundColor: structureTint(s, i) }}
               >
-                <span className="flex items-start justify-between gap-2">
-                  {s.logoUrl
-                    ? <img src={s.logoUrl} alt="" className="h-12 w-12 rounded-2xl bg-white object-contain p-1" />
-                    : <span className="h-12 w-12 rounded-2xl bg-white/80 grid place-items-center"><Building2 className="h-6 w-6" /></span>}
-                  {selected && <span className="h-8 w-8 rounded-2xl bg-forest text-white grid place-items-center" aria-hidden="true"><Check className="h-5 w-5" /></span>}
-                </span>
+                {s.imageUrl && (
+                  <img src={s.imageUrl} alt="" loading="lazy"
+                    className={`block max-w-none w-[calc(100%+2rem)] sm:w-[calc(100%+2.5rem)] -mx-4 -mt-4 sm:-mx-5 sm:-mt-5 object-cover ${compact ? 'h-24' : 'h-32 sm:h-36'}`} />
+                )}
+                {(s.logoUrl || !s.imageUrl || selected) && (
+                  <span className={`flex items-start justify-between gap-2 ${s.imageUrl ? '-mt-8' : ''}`}>
+                    {s.logoUrl
+                      ? <img src={s.logoUrl} alt="" className="h-12 w-12 rounded-2xl bg-white object-contain p-1" />
+                      : s.imageUrl
+                        ? <span />
+                        : <span className="h-12 w-12 rounded-2xl bg-white/80 grid place-items-center"><Building2 className="h-6 w-6" /></span>}
+                    {selected && <span className="h-8 w-8 rounded-2xl bg-forest text-white grid place-items-center" aria-hidden="true"><Check className="h-5 w-5" /></span>}
+                  </span>
+                )}
                 <span className="mt-auto font-display text-lg sm:text-xl font-semibold leading-tight">{s.name}</span>
                 {s.description && !compact && <span className="text-sm opacity-80 line-clamp-2">{s.description}</span>}
                 {s.visibility === 'code' && (
@@ -96,7 +105,7 @@ function StructureSwitcher({ className = '' }: { className?: string }) {
         onClick={() => setOpen(true)}
         className={`flex items-center gap-2 min-h-11 px-3 sm:px-4 rounded-2xl border-2 border-sand bg-card text-sm font-semibold hover:border-coral transition focus:outline-none focus-visible:ring-4 focus-visible:ring-coral/40 ${className}`}
       >
-        <span className="h-3 w-3 rounded-full shrink-0 border border-ink/10" style={{ backgroundColor: selected ? structureTint(selected) : 'transparent' }} />
+        <StructureThumb structure={selected} tint={selected ? structureTint(selected) : 'transparent'} />
         <span className="truncate max-w-[6.5rem] xs:max-w-[9rem] sm:max-w-[14rem]">
           <span className="hidden md:inline text-muted-foreground font-normal">Ma structure : </span>
           {selected?.name ?? 'Choisir ma structure'}
