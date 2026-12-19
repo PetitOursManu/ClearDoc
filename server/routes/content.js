@@ -16,6 +16,7 @@ import express from 'express';
 import { AdminActionError, parseCompany } from '../adminActions.js';
 import { SESSION_COOKIE } from '../accounts.js';
 import { adminScope, isProtected } from '../structures.js';
+import { looksLikePdf } from '../uploads.js';
 
 class Forbidden extends AdminActionError {
   constructor(message = 'Vous ne gérez pas ce contenu') {
@@ -174,12 +175,13 @@ export function createContentRouter(o) {
     const company = companyRow(req.params.id);
     if (!company) return res.status(404).json({ error: 'Structure introuvable' });
     if (!isProtected(company)) return res.json({ ok: true });
-    if (access.codeBlocked(req)) return res.status(429).json({ error: 'Trop d\'essais. Réessayez dans 15 minutes.' });
+    if (access.codeBlocked(req, res, company.id)) return res.status(429).json({ error: 'Trop d\'essais. Réessayez dans 15 minutes.' });
     const code = typeof req.body?.code === 'string' ? req.body.code : '';
     if (!code || code.length > 100 || !sameCode(code, company.access_code)) {
-      access.codeFailed(req);
+      access.codeFailed(req, res, company.id);
       return res.status(401).json({ error: 'Code incorrect' });
     }
+    access.codeAccepted(req, res, company.id);
     access.grant(req, res, company);
     res.json({ ok: true });
   }));
@@ -232,18 +234,26 @@ export function createContentRouter(o) {
     res.json(actions.deleteModel(req.params.id));
   }));
 
-  /** Zones d'une fiche (`?model=`), sinon de la première fiche par défaut. */
+  /**
+   * Zones d'une fiche (`?model=`), sinon de la première fiche par défaut. Le compte qui
+   * gère la fiche voit aussi celles qui ne marchent plus (`blocked`), pour les corriger.
+   */
   router.get('/api/payslip-zones', run((req, res) => {
     let modelId = typeof req.query.model === 'string' ? req.query.model : null;
+    const scope = optionalScope(req);
+    let manages = Boolean(scope?.full);
     if (modelId) {
       const model = actions.getModel(modelId);
-      if (model.structure_id && !access.canView(req, companyRow(model.structure_id), optionalScope(req))) {
+      if (model.structure_id && !access.canView(req, companyRow(model.structure_id), scope)) {
         return res.status(403).json({ error: 'Contenu réservé à une structure', locked: true });
       }
+      manages ||= Boolean(scope?.has(model.structure_id));
     } else {
       modelId = actions.modelsForStructure(null).models[0]?.id;
     }
-    res.json({ _fromServer: true, zones: modelId ? actions.listZones(modelId) : [] });
+    const zones = modelId ? actions.listZones(modelId, { openOnly: !manages }) : [];
+    // Le titre d'une explication réservée à une autre structure ne se montre qu'aux comptes admin.
+    res.json({ _fromServer: true, zones: zones.map((z) => (z.blocked && !scope?.full ? { ...z, document_title: 'Explication réservée à une autre structure' } : z)) });
   }));
 
   const loadZoneModel = run((req, _res, next) => {
@@ -311,9 +321,14 @@ export function createContentRouter(o) {
   router.post('/api/pdf-files/upload', requireAuth, pdfUpload.single('pdf'), run((req, res) => {
     if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
     const structureId = req.body?.structureId || null;
+    const stored = path.join(uploadsDir, req.file.filename);
     if (!canManage(req, structureId)) {
-      fs.rmSync(path.join(uploadsDir, req.file.filename), { force: true });
+      fs.rmSync(stored, { force: true });
       throw new Forbidden('Choisissez une de vos structures pour ce document');
+    }
+    if (!looksLikePdf(stored)) {
+      fs.rmSync(stored, { force: true });
+      return res.status(400).json({ error: 'Ce fichier n\'est pas un PDF' });
     }
     const name = req.body?.name?.trim() || path.basename(req.file.originalname, path.extname(req.file.originalname));
     res.status(201).json({
@@ -359,13 +374,28 @@ export function createContentRouter(o) {
 }
 
 /**
+ * Nom du fichier demandé sous /uploads, tel que le serveur de fichiers le lira
+ * (adresse décodée, « // », « . » et « .. » résolus) ; null si elle est illisible.
+ * Sous Windows, « a.pdf. » ou « a.pdf::$DATA » ouvrent aussi a.pdf : refusés.
+ */
+function requestedUpload(rawPath) {
+  let p;
+  try { p = decodeURIComponent(rawPath); } catch { return null; }
+  if (/[\0:]/.test(p)) return null;
+  p = path.posix.normalize(p.replace(/\\/g, '/'));
+  return /[. ]$/.test(p) ? null : p.replace(/^\/+/, '');
+}
+
+/**
  * Garde des PDF envoyés (/uploads/…) : un PDF d'une structure protégée ne s'ouvre
  * qu'avec son code, ou pour un admin qui le gère. Les autres fichiers passent.
  */
 export function createUploadsGuard({ db, sessions, access }) {
   return (req, res, next) => {
-    if (!/\.pdf$/i.test(req.path)) return next();
-    const pdf = db.prepare('SELECT * FROM pdf_files WHERE filename = ?').get(`/uploads${req.path}`);
+    const name = requestedUpload(req.path);
+    if (!name) return res.status(404).type('text').send('Fichier introuvable');
+    // NOCASE : certains disques ouvrent le même fichier quelle que soit la casse.
+    const pdf = db.prepare('SELECT * FROM pdf_files WHERE filename = ? COLLATE NOCASE').get(`/uploads/${name}`);
     if (!pdf) return next();
     const s = sessions.read(req.cookies?.[SESSION_COOKIE]);
     const scope = s ? adminScope(db, s.account) : null;

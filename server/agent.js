@@ -252,6 +252,12 @@ export function contextMessage(snippets, question) {
  * ============================================================ */
 
 /**
+ * Jetons ajoutés à la limite pour Anthropic : les modèles récents réfléchissent avant
+ * de répondre, et cette réflexion compte dans max_tokens.
+ */
+const ANTHROPIC_THINKING_ROOM = 4096;
+
+/**
  * @returns {Promise<string>} le texte de la réponse
  */
 export async function callModel({ settings, apiKey, system, messages, fetchImpl = fetch, timeoutMs = 30000 }) {
@@ -266,7 +272,8 @@ export async function callModel({ settings, apiKey, system, messages, fetchImpl 
         method: 'POST',
         signal: controller.signal,
         headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: chat.model, system, messages, max_tokens: settings.maxTokens, temperature: settings.temperature }),
+        // Pas de `temperature` : les modèles Claude récents ne l'acceptent plus.
+        body: JSON.stringify({ model: chat.model, system, messages, max_tokens: settings.maxTokens + ANTHROPIC_THINKING_ROOM }),
       });
     } else {
       res = await fetchImpl(`${chat.baseUrl}/chat/completions`, {
@@ -294,6 +301,9 @@ export async function callModel({ settings, apiKey, system, messages, fetchImpl 
     const text = chat.anthropic
       ? (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('')
       : data.choices?.[0]?.message?.content;
+    if (chat.anthropic && !text.trim() && data.stop_reason === 'max_tokens') {
+      throw new AgentError('Réponse coupée par le service d’IA : augmentez la longueur maximale des réponses', 502);
+    }
     if (typeof text !== 'string') throw new AgentError('Réponse illisible du service d’IA', 502);
     return text.trim();
   } catch (err) {

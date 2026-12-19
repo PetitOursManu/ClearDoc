@@ -59,6 +59,8 @@ export function migrateAccounts(db) {
   // Les comptes d'avant les rôles ont tous les droits.
   add('role', `TEXT NOT NULL DEFAULT '${ACCOUNT_ROLES.ADMIN}'`);
   add('password_changed_at', 'DATETIME DEFAULT NULL');
+  // Dernière structure reçue de Kosmy Board : sert à voir si le Board l'a vraiment changée.
+  add('board_structure', 'TEXT DEFAULT NULL');
   db.prepare("UPDATE admin_users SET role = ? WHERE role = 'owner'").run(ACCOUNT_ROLES.ADMIN);
 
   db.exec(`
@@ -382,6 +384,26 @@ function uniqueUsername(db, ...candidates) {
 }
 
 /**
+ * Structure d'un admin de structure géré par le Board. Le Board renvoie la même
+ * valeur à chaque connexion : la liste réglée dans ClearDoc n'est remplacée que si
+ * cette valeur a changé. Aucune structure n'est jamais choisie à sa place.
+ */
+function applyBoardStructure(db, account, received) {
+  const current = db.prepare(`SELECT s.company_id FROM admin_structures s JOIN companies c ON c.id = s.company_id
+                              WHERE s.admin_id = ?`).all(account.id).map((r) => r.company_id);
+  if (!received) {
+    if (!current.length) throw new AccountError(422, 'invalid', 'structureRequired');
+    return;
+  }
+  const unchanged = account.board_structure ? account.board_structure === received : current.includes(received);
+  if (!current.length || !unchanged) {
+    db.prepare('DELETE FROM admin_structures WHERE admin_id = ?').run(account.id);
+    db.prepare('INSERT INTO admin_structures (admin_id, company_id) VALUES (?, ?)').run(account.id, received);
+  }
+  db.prepare('UPDATE admin_users SET board_structure = ? WHERE id = ?').run(received, account.id);
+}
+
+/**
  * Crée, relie ou met à jour le compte de la personne `sub`, avec son rôle et ses
  * restrictions, et le réactive s'il était désactivé. Appelée par un PUT du Board
  * (`me` : le `sub` de la personne qui agit) et à la connexion quand l'ID token
@@ -443,10 +465,8 @@ export function provisionBoardAccount(db, { issuer, sub, body, me = null, atLogi
       params.push(f.type === 'checkbox' ? (values[f.name] ? 1 : 0) : values[f.name]);
     }
     db.prepare(`UPDATE admin_users SET ${sets.join(', ')} WHERE id = ?`).run(...params, account.id);
-    // Un admin de structure donné par le Board administre la structure choisie dans le Board.
-    if (body.role === ACCOUNT_ROLES.STRUCTURE_ADMIN && values.structure) {
-      db.prepare('DELETE FROM admin_structures WHERE admin_id = ?').run(account.id);
-      db.prepare('INSERT INTO admin_structures (admin_id, company_id) VALUES (?, ?)').run(account.id, values.structure);
+    if (body.role === ACCOUNT_ROLES.STRUCTURE_ADMIN) {
+      applyBoardStructure(db, account, Object.hasOwn(body.values || {}, 'structure') ? values.structure : null);
     }
     return { status, account: account.username, reactivated };
   })();

@@ -13,6 +13,7 @@ import path from 'node:path';
 import {
   normalizeScenes, wordsFromAlignment, estimateWords, studioDuration, generateStudioTSX, generateTimedAudio, FPS,
 } from '../services/videoStudio.js';
+import { renderCommand } from '../services/videoGenerator.js';
 
 describe('scènes', () => {
   test('types vérifiés, première scène intro, dernière résumé, champs bornés', () => {
@@ -78,6 +79,17 @@ describe('code généré', () => {
     assert.match(code, /"transitions":"dynamique"/);
     assert.match(code, /"accent":"#E8744F"/);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('dossier de données', () => {
+  test('sons et vidéo dans DATA_DIR, pas dans data/ du projet', () => {
+    const dataDir = path.join(os.tmpdir(), 'donnees-cleardoc');
+    const { args, output } = renderCommand({ componentName: 'X', slug: 'prime_1', dataDir, quality: 'light' });
+    assert.equal(output, path.join(dataDir, 'videos', 'prime_1.mp4'));
+    assert.ok(args.includes(output));
+    assert.ok(args.includes(`--public-dir=${dataDir}`));
+    assert.ok(args.includes('--crf=28'));
   });
 });
 

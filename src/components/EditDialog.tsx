@@ -19,6 +19,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { DialogError } from '@/components/DialogError';
 import { PayslipItem } from '@/types/payslip';
 import { Category } from '@/types/category';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -40,7 +41,8 @@ interface EditDialogProps {
   item: PayslipItem | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSave: (item: PayslipItem) => void;
+  /** Une erreur lancée ici s'affiche dans la fenêtre, qui reste ouverte. */
+  onSave: (item: PayslipItem) => void | Promise<void>;
   onVideoDeleted?: (id: string) => void;
 }
 
@@ -53,9 +55,12 @@ export function EditDialog({ item, open, onOpenChange, onSave, onVideoDeleted }:
   const [editedItem, setEditedItem] = useState<PayslipItem | null>(null);
   const [deletingVideo, setDeletingVideo] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
+      setSaveError(null);
       getCategories()
         .then(data => {
           if (data?.categories && Array.isArray(data.categories)) {
@@ -72,10 +77,17 @@ export function EditDialog({ item, open, onOpenChange, onSave, onVideoDeleted }:
     }
   }, [item]);
 
-  const handleSave = () => {
-    if (editedItem) {
-      onSave(editedItem);
+  const handleSave = async () => {
+    if (!editedItem) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave(editedItem);
       onOpenChange(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Enregistrement impossible');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -224,11 +236,15 @@ export function EditDialog({ item, open, onOpenChange, onSave, onVideoDeleted }:
             />
           </div>
         </div>
+        <DialogError message={saveError} />
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             {t('edit.button.cancel')}
           </Button>
-          <Button onClick={handleSave}>{t('edit.button.save')}</Button>
+          <Button onClick={handleSave} disabled={saving} className="gap-2">
+            {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+            {t('edit.button.save')}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

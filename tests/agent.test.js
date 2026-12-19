@@ -18,7 +18,7 @@ import { migrateAccounts } from '../server/accounts.js';
 import { migrateKosmyBoard } from '../server/kosmyBoard.js';
 import { migrateStructures, createStructureAccess } from '../server/structures.js';
 import { migrateInfoBlocks, createInfoBlocks } from '../server/infoBlocks.js';
-import { createAgentRouter, UNKNOWN_ANSWER } from '../server/routes/agent.js';
+import { createAgentRouter, IP_FACTOR, UNKNOWN_ANSWER } from '../server/routes/agent.js';
 import { isWebModel, retrieve, tokens, saveAgentSettings, readAgentSettings, AgentError } from '../server/agent.js';
 
 const SECRET = 'test-secret-for-cleardoc-agent-0123456789';
@@ -41,7 +41,7 @@ function startProvider() {
   });
   ex.post('/anthropic/v1/messages', (req, res) => {
     p.requests.push({ kind: 'anthropic', headers: req.headers, body: req.body });
-    res.json({ content: [{ type: 'text', text: p.reply }] });
+    res.json({ content: p.reply ? [{ type: 'text', text: p.reply }] : [], stop_reason: p.stopReason || 'end_turn' });
   });
   ex.post('/v1/audio/transcriptions', upload.single('file'), (req, res) => {
     p.requests.push({ kind: 'stt', headers: req.headers, body: req.body, file: req.file });
@@ -210,9 +210,15 @@ describe('discussion', () => {
     assert.equal((await call('/api/agent/chat', { method: 'POST', body: { message: '' } })).status, 400);
     assert.equal((await call('/api/agent/chat', { method: 'POST', body: { message: 'x'.repeat(501) } })).status, 400);
     configure({ perHour: 2 });
-    for (let i = 0; i < 2; i++) assert.equal((await call('/api/agent/chat', { method: 'POST', body: { message: 'salaire' }, ip: '198.51.100.30' })).status, 200);
-    assert.equal((await call('/api/agent/chat', { method: 'POST', body: { message: 'salaire' }, ip: '198.51.100.30' })).status, 429);
-    assert.equal((await call('/api/agent/chat', { method: 'POST', body: { message: 'salaire' }, ip: '198.51.100.31' })).status, 200);
+    const ask = (cookie, ip = '198.51.100.30') => call('/api/agent/chat', { method: 'POST', body: { message: 'salaire' }, ip, cookie });
+    const first = await ask();
+    const browser = first.headers.getSetCookie().find((c) => c.startsWith('cdVisitor=')).split(';')[0];
+    assert.equal((await ask(browser)).status, 200);
+    for (let i = 0; i < 5; i++) assert.equal((await ask(browser)).status, 429, 'limite par navigateur');
+    // Un collègue derrière la même adresse garde ses questions, jusqu'à la limite de l'adresse.
+    for (let i = 2; i < 2 * IP_FACTOR; i++) assert.equal((await ask()).status, 200, `question ${i}`);
+    assert.equal((await ask()).status, 429, 'limite par adresse');
+    assert.equal((await ask(undefined, '198.51.100.31')).status, 200);
   });
 
   test('désactivé ou sans clé : indisponible', async () => {
@@ -237,6 +243,18 @@ describe('discussion', () => {
     assert.equal(sent.headers['x-api-key'], 'sk-test-agent');
     assert.equal(sent.body.tools, undefined);
     assert.match(sent.body.system, /UNIQUEMENT/);
+    assert.equal('temperature' in sent.body, false, 'refusé par les modèles Claude récents');
+    assert.ok(sent.body.max_tokens > readAgentSettings(db).maxTokens, 'place gardée pour la réflexion');
+  });
+
+  test('Anthropic : réponse vide car coupée : une erreur, pas « je ne trouve pas »', async () => {
+    configure({ provider: 'anthropic', baseUrl: `${provider.base}/anthropic/v1`, model: 'claude-haiku-5-5' });
+    provider.stopReason = 'max_tokens';
+    provider.reply = '';
+    const r = await call('/api/agent/chat', { method: 'POST', body: { message: 'salaire de base' } });
+    provider.stopReason = undefined;
+    assert.equal(r.status, 502);
+    assert.match((await r.json()).error, /coupée/);
   });
 });
 

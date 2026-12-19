@@ -21,7 +21,8 @@ import { migrateKosmyBoard } from '../server/kosmyBoard.js';
 import { migrateStructures } from '../server/structures.js';
 import { migrateInfoBlocks, createInfoBlocks } from '../server/infoBlocks.js';
 import { createBackupRouter } from '../server/routes/backup.js';
-import { safeEntry } from '../server/backup.js';
+import { Writable } from 'node:stream';
+import { safeEntry, applyImport, writeBackupFile } from '../server/backup.js';
 
 const SECRET = 'test-secret-for-cleardoc-backup-0123456789';
 const PASSWORD = 'phrase de passe solide';
@@ -221,7 +222,118 @@ describe('archive refusée ou piégée', () => {
   });
 });
 
+describe('intégrité des fichiers', () => {
+  test('un fichier qui contient des signatures ZIP revient à l’identique', async () => {
+    const C = await instance('c');
+    const D = await instance('d');
+    const contents = {};
+    for (const [name, sig] of Object.entries({ descripteur: [0x50, 0x4b, 7, 8], entree: [0x50, 0x4b, 3, 4], repertoire: [0x50, 0x4b, 1, 2], fin: [0x50, 0x4b, 5, 6] })) {
+      contents[`${name}.mp4`] = Buffer.concat([Buffer.alloc(70000, 7), Buffer.from(sig), Buffer.alloc(70000, 9)]);
+      fs.writeFileSync(path.join(C.dirs.videos, `${name}.mp4`), contents[`${name}.mp4`]);
+    }
+    const { status } = await importInto(D, await exportFrom(C));
+    assert.equal(status, 200);
+    for (const [name, data] of Object.entries(contents)) assert.ok(fs.readFileSync(path.join(D.dirs.videos, name)).equals(data), name);
+    await C.close();
+    await D.close();
+  });
+
+  test('archive abîmée ou coupée : refusée avant tout remplacement', async () => {
+    const zip = await exportFrom(A);
+    const before = fs.readdirSync(B.dirs.uploads);
+    const damaged = Buffer.from(zip);
+    damaged[damaged.indexOf('PNGDATA')] ^= 1;
+    const r = await importInto(B, damaged, { apply: false });
+    assert.equal(r.status, 400);
+    assert.match(r.preview.error, /photo\.png/);
+    assert.equal((await importInto(B, zip.subarray(0, zip.length - 40), { apply: false })).status, 400);
+    assert.deepEqual(fs.readdirSync(B.dirs.uploads), before);
+  });
+
+  test('le même import lancé deux fois : un seul passe, les fichiers restent', async () => {
+    const C = await instance('c2');
+    const { preview, cookie } = await importInto(C, await exportFrom(A), { apply: false });
+    const url = `${C.base}/api/admin/import/${preview.importId}/apply`;
+    const codes = (await Promise.all([1, 2].map(() => fetch(url, { method: 'POST', headers: { cookie } })))).map((r) => r.status).sort();
+    assert.deepEqual(codes, [200, 409]);
+    assert.equal((await fetch(url, { method: 'POST', headers: { cookie } })).status, 404);
+    assert.deepEqual(fs.readdirSync(C.dirs.uploads).sort(), ['photo.png', 'planning.pdf']);
+    await C.close();
+  });
+
+  test('échec pendant le remplacement : base et fichiers reviennent comme avant', async () => {
+    const C = await instance('c3');
+    C.db.prepare("INSERT INTO categories (id, title) VALUES ('ici', 'Ici')").run();
+    fs.writeFileSync(path.join(C.dirs.uploads, 'ici.png'), 'ici');
+    const staging = path.join(C.dir, 'staging', 'files');
+    fs.mkdirSync(path.join(staging, 'uploads'), { recursive: true });
+    fs.writeFileSync(path.join(staging, 'uploads', 'neuf.png'), 'neuf');
+    fs.writeFileSync(path.join(C.dir, 'pas-un-dossier'), '');
+    const broken = { ...C.dirs, videos: path.join(C.dir, 'pas-un-dossier', 'videos') };
+    assert.throws(() => applyImport(C.db, { tables: { categories: [{ id: 'neuve', title: 'Neuve' }] } }, staging, broken));
+    assert.deepEqual(C.db.prepare('SELECT id FROM categories').all(), [{ id: 'ici' }]);
+    assert.deepEqual(fs.readdirSync(C.dirs.uploads), ['ici.png']);
+    assert.deepEqual(fs.readdirSync(path.join(staging, 'uploads')), ['neuf.png']);
+    await C.close();
+  });
+});
+
+describe('réglages liés à une clé', () => {
+  test('sans les clés : connexion Kosmy Board et services d’IA d’ici gardés ensemble', async () => {
+    const C = await instance('c4');
+    const D = await instance('d4');
+    const put = (inst, values) => { for (const [k, v] of Object.entries(values)) inst.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v); };
+    const get = (k) => D.db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value;
+    put(C, {
+      KOSMY_BOARD_ISSUER: 'https://ancien', KOSMY_BOARD_CLIENT_ID: 'ancien', KOSMY_BOARD_CLIENT_SECRET: 's1',
+      AI_API_KEY: 'k1', AI_API_BASE_URL: 'https://ia-ancienne/v1', AGENT_API_KEY: 'k2',
+      AGENT_SETTINGS: JSON.stringify({ name: 'Cleo', provider: 'custom', baseUrl: 'https://agent-ancien/v1', sttProvider: 'openai' }),
+    });
+    put(D, {
+      KOSMY_BOARD_ISSUER: 'https://neuf', KOSMY_BOARD_CLIENT_ID: 'neuf', KOSMY_BOARD_CLIENT_SECRET: 's2',
+      AI_API_KEY: 'k3', AI_API_BASE_URL: 'https://ia-neuve/v1', AGENT_API_KEY: 'k4', AGENT_SETTINGS: JSON.stringify({ provider: 'mistral' }),
+    });
+    assert.equal((await importInto(D, await exportFrom(C))).status, 200);
+    assert.equal(get('KOSMY_BOARD_CLIENT_ID'), 'neuf');
+    assert.equal(get('KOSMY_BOARD_ISSUER'), 'https://neuf');
+    assert.equal(get('AI_API_BASE_URL'), 'https://ia-neuve/v1');
+    const agent = JSON.parse(get('AGENT_SETTINGS'));
+    assert.equal(agent.provider, 'mistral');
+    assert.equal(agent.baseUrl, undefined, 'la clé d’ici ne part jamais vers l’adresse de l’archive');
+    assert.equal(agent.name, 'Cleo');
+    assert.equal(agent.sttProvider, 'openai', 'pas de clé de dictée ici : réglage importé');
+
+    assert.equal((await importInto(D, await exportFrom(C, '?secrets=1'))).status, 200);
+    assert.deepEqual([get('KOSMY_BOARD_CLIENT_ID'), get('KOSMY_BOARD_CLIENT_SECRET'), get('AI_API_BASE_URL')], ['ancien', 's1', 'https://ia-ancienne/v1']);
+    await C.close();
+    await D.close();
+  });
+});
+
 describe('sauvegardes', () => {
+  test('disque plein : erreur rendue, aucun fichier incomplet, pas d’erreur perdue', async (t) => {
+    const dir = path.join(B.dir, 'backups-plein');
+    const lost = [];
+    const onLost = (e) => lost.push(e);
+    process.on('unhandledRejection', onLost);
+    t.mock.method(fs, 'createWriteStream', (p) => {
+      fs.writeFileSync(p, 'début');
+      return new Writable({ write(_c, _e, cb) { setImmediate(() => cb(Object.assign(new Error('plein'), { code: 'ENOSPC' }))); } });
+    });
+    await assert.rejects(writeBackupFile(B.db, B.dirs, dir), { code: 'ENOSPC' });
+    await new Promise((r) => setTimeout(r, 50));
+    process.off('unhandledRejection', onLost);
+    assert.deepEqual(lost, []);
+    assert.deepEqual(fs.readdirSync(dir), []);
+  });
+
+  test('deux sauvegardes dans la même seconde : deux fichiers', async () => {
+    const dir = path.join(B.dir, 'backups-double');
+    const names = await Promise.all([1, 2].map(() => writeBackupFile(B.db, B.dirs, dir)));
+    assert.notEqual(names[0], names[1]);
+    assert.equal(fs.readdirSync(dir).length, 2);
+  });
+
   test('liste et téléchargement réservés, noms vérifiés', async () => {
     const cookie = await B.login('chef-a');
     const created = await (await fetch(`${B.base}/api/admin/backups`, { method: 'POST', headers: { cookie } })).json();

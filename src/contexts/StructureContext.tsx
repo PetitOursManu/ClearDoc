@@ -31,15 +31,19 @@ function readStored(): string | null {
 export function StructureProvider({ children }: { children: ReactNode }) {
   const [structures, setStructures] = useState<Structure[]>([]);
   const [loading, setLoading] = useState(true);
+  /** La liste a vraiment été lue au moins une fois. */
+  const [loaded, setLoaded] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(readStored);
   const [accessVersion, setAccessVersion] = useState(0);
 
   const refresh = useCallback(async () => {
     try {
       const data = await getCompanies();
-      setStructures(Array.isArray(data?.companies) ? data.companies : []);
+      if (!Array.isArray(data?.companies)) throw new Error('Liste des structures illisible');
+      setStructures(data.companies);
+      setLoaded(true);
     } catch {
-      setStructures([]);
+      // Serveur injoignable : on garde la liste déjà lue et le choix du visiteur.
     } finally {
       setLoading(false);
     }
@@ -47,10 +51,10 @@ export function StructureProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  // Structure supprimée depuis : on oublie le choix.
+  // Structure supprimée depuis : on oublie le choix (jamais à cause d'une simple coupure).
   useEffect(() => {
-    if (!loading && selectedId && !structures.some(s => s.id === selectedId)) setSelectedId(null);
-  }, [loading, selectedId, structures]);
+    if (loaded && selectedId && !structures.some(s => s.id === selectedId)) setSelectedId(null);
+  }, [loaded, selectedId, structures]);
 
   useEffect(() => {
     try {

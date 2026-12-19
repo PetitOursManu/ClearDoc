@@ -5,6 +5,8 @@
  *
  * - Tentatives : 5 échecs par adresse IP, 20 par identifiant (depuis n'importe
  *   quelle adresse), puis 15 min de blocage.
+ * - Un essai est compté avant la comparaison du mot de passe, puis rendu s'il est
+ *   juste : des essais envoyés en même temps ne passent pas sous la limite.
  * - Même réponse et même temps que l'identifiant existe ou non.
  */
 import express from 'express';
@@ -81,6 +83,12 @@ export function createAuth(o) {
       .run(key, count, fresh ? t : row.first_at, count >= max ? t + THROTTLE.blockMs : null);
   }
 
+  /** Retire un essai compté d'avance (mot de passe juste, ou erreur du serveur). */
+  function releaseAttempt(key, max) {
+    db.prepare(`UPDATE login_throttle SET count = MAX(count - 1, 0),
+                blocked_until = CASE WHEN count - 1 < ? THEN NULL ELSE blocked_until END WHERE key = ?`).run(max, key);
+  }
+
   const clearThrottle = (key) => db.prepare('DELETE FROM login_throttle WHERE key = ?').run(key);
 
   function logLogin(req, username, success) {
@@ -105,16 +113,21 @@ export function createAuth(o) {
         return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect' });
       }
       if (isBlocked(ipKey(req)) || isBlocked(userKey(username))) return tooMany(res);
+      recordFailure(ipKey(req), THROTTLE.ipMax);
+      recordFailure(userKey(username), THROTTLE.userMax);
+      const release = () => {
+        releaseAttempt(ipKey(req), THROTTLE.ipMax);
+        releaseAttempt(userKey(username), THROTTLE.userMax);
+      };
       try {
         // Un compte créé par Kosmy Board n'a pas de mot de passe : il se connecte par le Board.
         const { account, error } = await checkPassword(db, username, password);
         if (error === 'disabled') {
+          release();
           logLogin(req, username, false);
           return res.status(403).json({ error: 'Ce compte est désactivé.' });
         }
         if (!account) {
-          recordFailure(ipKey(req), THROTTLE.ipMax);
-          recordFailure(userKey(username), THROTTLE.userMax);
           logLogin(req, username, false);
           return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect' });
         }
@@ -124,6 +137,7 @@ export function createAuth(o) {
         sessions.open(res, account);
         res.json({ ok: true, username: account.username });
       } catch (err) {
+        release();
         console.error('[auth] login failed:', err);
         res.status(500).json({ error: 'Erreur interne du serveur' });
       }
@@ -162,11 +176,12 @@ export function createAuth(o) {
       if (!hasPassword(account)) {
         return res.status(400).json({ error: 'Ce compte se connecte par Kosmy Board : il n\'a pas de mot de passe.' });
       }
+      recordFailure(ipKey(req), THROTTLE.ipMax);
       try {
         if (!current || current.length > PASSWORD_MAX_LENGTH || !(await bcrypt.compare(current, account.password_hash))) {
-          recordFailure(ipKey(req), THROTTLE.ipMax);
           return res.status(400).json({ error: 'Mot de passe actuel incorrect' });
         }
+        releaseAttempt(ipKey(req), THROTTLE.ipMax);
         const problem = passwordProblem(next, account.username);
         if (problem) return res.status(400).json({ error: problem });
         if (next === current) return res.status(400).json({ error: 'Le nouveau mot de passe doit être différent de l\'actuel.' });

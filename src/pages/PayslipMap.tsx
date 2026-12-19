@@ -10,6 +10,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { DialogError } from '@/components/DialogError';
 import { useAuth } from '@/contexts/AuthContext';
 import {
   createPayslipZone, updatePayslipZone, deletePayslipZone, getAdminDocuments, getAdminPayslipModels,
@@ -137,6 +138,7 @@ export function PayslipMap() {
       setPendingRect(currentRect);
       setSelectedDocId(zoneDocuments[0]?.id || '');
       setEditingZone(null);
+      setError(null);
       setShowZoneDialog(true);
     }
     setDrawStart(null);
@@ -146,6 +148,7 @@ export function PayslipMap() {
   // ---- Fiches ----
 
   const openCreateModel = () => {
+    setError(null);
     setModelName('');
     const firstOwn = structures.find(s => canManage(s.id));
     setModelStructure(isFullAdmin ? DEFAULTS : firstOwn?.id ?? DEFAULTS);
@@ -248,8 +251,9 @@ export function PayslipMap() {
   };
 
   const startEditZone = (zone: PayslipZone) => {
+    setError(null);
     setEditingZone(zone);
-    setSelectedDocId(zone.document_id);
+    setSelectedDocId(zone.blocked ? '' : zone.document_id);
     setPendingRect(null);
     setShowZoneDialog(true);
   };
@@ -277,7 +281,7 @@ export function PayslipMap() {
     <div className="w-full">
 
       <main className="px-4 py-8 max-w-7xl mx-auto">
-        {error && (
+        {error && !modelDialog && !showZoneDialog && !deletingZoneId && (
           <div role="alert" className="mb-6 flex items-center gap-2 text-sm text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-md px-4 py-3">
             <AlertCircle className="h-4 w-4 shrink-0" />
             <span className="flex-1">{error}</span>
@@ -349,7 +353,7 @@ export function PayslipMap() {
                     {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
                     {active.imageUrl ? "Changer l'image" : 'Envoyer l’image de la fiche'}
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => { setModelName(active.name); setModelDialog('rename'); }} className="gap-2">
+                  <Button variant="outline" size="sm" onClick={() => { setError(null); setModelName(active.name); setModelDialog('rename'); }} className="gap-2">
                     <Pencil className="h-4 w-4" />
                     Renommer
                   </Button>
@@ -395,7 +399,7 @@ export function PayslipMap() {
                           key={zone.id}
                           data-zone="true"
                           style={{ position: 'absolute', left: `${zone.x}%`, top: `${zone.y}%`, width: `${zone.width}%`, height: `${zone.height}%` }}
-                          className="border-2 border-blue-500 bg-blue-500/20 group hover:bg-blue-500/30 transition-colors"
+                          className={`border-2 group transition-colors ${zone.blocked ? 'border-amber-500 border-dashed bg-amber-500/20' : 'border-blue-500 bg-blue-500/20 hover:bg-blue-500/30'}`}
                         >
                           <div className="absolute top-0 left-0 right-0 bg-blue-500/80 text-white text-xs px-1 py-0.5 truncate leading-tight pointer-events-none">
                             {zone.document_title}
@@ -407,7 +411,7 @@ export function PayslipMap() {
                                 <Pencil className="h-3 w-3" />
                               </button>
                               <button data-zone="true" className="bg-white/90 dark:bg-slate-800/90 rounded p-0.5 text-red-500"
-                                onClick={e => { e.stopPropagation(); setDeletingZoneId(zone.id); }} title="Supprimer">
+                                onClick={e => { e.stopPropagation(); setError(null); setDeletingZoneId(zone.id); }} title="Supprimer">
                                 <X className="h-3 w-3" />
                               </button>
                             </div>
@@ -433,13 +437,18 @@ export function PayslipMap() {
                       <ul className="space-y-2">
                         {zones.map(zone => (
                           <li key={zone.id} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-50 dark:bg-slate-800">
-                            <span className="text-sm truncate flex-1 dark:text-gray-200">{zone.document_title}</span>
+                            <span className="text-sm flex-1 min-w-0 dark:text-gray-200">
+                              <span className="block truncate">{zone.document_title}</span>
+                              {zone.blocked && (
+                                <span className="block text-xs text-amber-700 dark:text-amber-300">Cachée aux visiteurs : cette explication est réservée à une autre structure.</span>
+                              )}
+                            </span>
                             {editable && (
                               <div className="flex gap-1 shrink-0">
                                 <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => startEditZone(zone)} title="Modifier">
                                   <Pencil className="h-3 w-3" />
                                 </Button>
-                                <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={() => setDeletingZoneId(zone.id)} title="Supprimer">
+                                <Button variant="ghost" size="icon" className="h-7 w-7 text-red-500" onClick={() => { setError(null); setDeletingZoneId(zone.id); }} title="Supprimer">
                                   <Trash2 className="h-3 w-3" />
                                 </Button>
                               </div>
@@ -482,6 +491,7 @@ export function PayslipMap() {
                 </Select>
               </div>
             )}
+            <DialogError message={error} />
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setModelDialog(null)}>Annuler</Button>
               <Button type="submit" disabled={saving || !modelName.trim()}>
@@ -513,6 +523,7 @@ export function PayslipMap() {
               </SelectContent>
             </Select>
           </div>
+          <DialogError message={error} />
           <DialogFooter>
             <Button variant="outline" onClick={closeZoneDialog} disabled={saving}>Annuler</Button>
             <Button onClick={handleSaveZone} disabled={saving || !selectedDocId}>
@@ -529,6 +540,7 @@ export function PayslipMap() {
             <DialogTitle>Supprimer la zone</DialogTitle>
             <DialogDescription>Êtes-vous sûr de vouloir supprimer cette zone ? Cette action est irréversible.</DialogDescription>
           </DialogHeader>
+          <DialogError message={error} />
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeletingZoneId(null)} disabled={saving}>Annuler</Button>
             <Button variant="destructive" onClick={handleDeleteZone} disabled={saving}>

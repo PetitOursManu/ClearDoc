@@ -17,6 +17,7 @@ import { createKosmyBoardUsersRouter } from './server/kosmyBoardUsers.js';
 import { migrateAccounts, canGenerateVideos, isFullAdmin } from './server/accounts.js';
 import { createAdminActions, AdminActionError } from './server/adminActions.js';
 import { createAuth } from './server/auth.js';
+import { createUploaders, uploadsStaticOptions } from './server/uploads.js';
 import { migrateStructures, createStructureAccess } from './server/structures.js';
 import { createContentRouter, createUploadsGuard } from './server/routes/content.js';
 import { createAccountsRouter } from './server/routes/accounts.js';
@@ -288,7 +289,7 @@ app.use(cookieParser());
 // Servir les fichiers envoyés. Un PDF d'une structure protégée ne s'ouvre qu'avec
 // son code (ou pour un admin qui la gère).
 app.use('/uploads', createUploadsGuard({ db, sessions: auth.sessions, access: structureAccess }));
-app.use('/uploads', express.static(UPLOADS_DIR));
+app.use('/uploads', express.static(UPLOADS_DIR, uploadsStaticOptions));
 
 // Servir les vidéos générées (volume persistant Coolify).
 // no-cache : force le navigateur à revalider, sinon une vidéo régénérée (même URL)
@@ -306,42 +307,8 @@ if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
 }
 
-// Configuration multer
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname);
-    cb(null, `${uuidv4()}${ext}`);
-  }
-});
-
-const upload = multer({
-  storage,
-  limits: { fileSize: 10 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (/\.(jpeg|jpg|png|gif|webp|pdf)$/i.test(path.extname(file.originalname))) {
-      return cb(null, true);
-    }
-    cb(Object.assign(new Error('Seuls les fichiers images et PDF sont acceptés'), { clientMessage: 'Seuls les fichiers images et PDF sont acceptés' }));
-  }
-});
-
-const pdfUpload = multer({
-  storage: multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-    filename: (_req, file, cb) => {
-      const ext = path.extname(file.originalname);
-      cb(null, `${uuidv4()}${ext}`);
-    }
-  }),
-  limits: { fileSize: 20 * 1024 * 1024 },
-  fileFilter: (_req, file, cb) => {
-    if (file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.originalname)) {
-      return cb(null, true);
-    }
-    cb(Object.assign(new Error('Seuls les fichiers PDF sont acceptés'), { clientMessage: 'Seuls les fichiers PDF sont acceptés' }));
-  }
-});
+// Réception des images et des PDF (extensions et contenu contrôlés : server/uploads.js)
+const { imageUpload: upload, pdfUpload } = createUploaders(UPLOADS_DIR);
 
 // Watermark : toujours le même fichier (data/branding/watermark.png), PNG uniquement
 const watermarkUpload = multer({
@@ -732,6 +699,7 @@ app.post('/api/admin/videos/generate/:documentId', requireFullAdmin, async (req,
       getSetting,
       send,
       projectRoot: __dirname,
+      dataDir: DATA_DIR,
       theme,
       accentColor,
       quality,
@@ -816,9 +784,11 @@ app.use((err, _req, res, _next) => {
 // DÉMARRAGE
 // ============================================
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Serveur ClearDoc démarré sur http://localhost:${PORT}`);
   console.log(`Données: ${DATA_DIR}`);
   console.log(`Base SQLite: ${DB_PATH}`);
   console.log(`Images: ${UPLOADS_DIR}`);
 });
+// Une grosse archive à importer peut mettre plus de 5 minutes (limite de Node) à arriver.
+server.requestTimeout = 60 * 60 * 1000;

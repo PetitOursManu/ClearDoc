@@ -13,7 +13,6 @@ import path from 'node:path';
 import http from 'node:http';
 import express from 'express';
 import cookieParser from 'cookie-parser';
-import multer from 'multer';
 import Database from 'better-sqlite3';
 import bcrypt from 'bcryptjs';
 import { createAuth } from '../server/auth.js';
@@ -23,10 +22,12 @@ import {
 import { migrateKosmyBoard } from '../server/kosmyBoard.js';
 import { createAdminActions, AdminActionError } from '../server/adminActions.js';
 import {
-  migrateStructures, createStructureAccess, adminScope, ACCESS_COOKIE, CODE_THROTTLE,
+  migrateStructures, createStructureAccess, adminScope, setAccountStructures, ACCESS_COOKIE, CODE_THROTTLE,
 } from '../server/structures.js';
 import { createContentRouter, createUploadsGuard } from '../server/routes/content.js';
 import { createAccountsRouter } from '../server/routes/accounts.js';
+import { createUploaders, uploadsStaticOptions } from '../server/uploads.js';
+import { VISITOR_COOKIE } from '../server/visitor.js';
 
 const SECRET = 'test-secret-for-cleardoc-structures-0123456789';
 const PASSWORD = 'phrase de passe solide';
@@ -72,11 +73,7 @@ function startApp() {
   });
   const auth = createAuth({ db, jwtSecret: SECRET, secure: false });
   const access = createStructureAccess({ db, jwtSecret: SECRET, secure: false });
-  const storage = multer.diskStorage({
-    destination: (_req, _file, cb) => cb(null, uploadsDir),
-    filename: (_req, file, cb) => cb(null, `${Math.random().toString(36).slice(2)}${path.extname(file.originalname)}`),
-  });
-  const upload = multer({ storage });
+  const { imageUpload, pdfUpload } = createUploaders(uploadsDir);
   const sendActionError = (res, err) => {
     if (err instanceof AdminActionError) return res.status(err.status).json({ error: err.message });
     console.error(err);
@@ -88,13 +85,14 @@ function startApp() {
   ex.use(express.json());
   ex.use(cookieParser());
   ex.use('/uploads', createUploadsGuard({ db, sessions: auth.sessions, access }));
-  ex.use('/uploads', express.static(uploadsDir));
+  ex.use('/uploads', express.static(uploadsDir, uploadsStaticOptions));
   ex.use(auth.createAuthRouter());
   ex.use(createContentRouter({
     db, actions, sessions: auth.sessions, access, requireAuth: auth.requireAuth, requireFullAdmin: auth.requireFullAdmin,
-    imageUpload: upload, pdfUpload: upload, uploadsDir, sendActionError,
+    imageUpload, pdfUpload, uploadsDir, sendActionError,
   }));
   ex.use(createAccountsRouter({ db, requireFullAdmin: auth.requireFullAdmin, sessions: auth.sessions }));
+  ex.use((err, _req, res, next) => (err?.clientMessage ? res.status(400).json({ error: err.clientMessage }) : next(err)));
   ex.post('/api/categories', auth.requireFullAdmin, (req, res) => res.status(201).json(actions.createCategory(req.body.title)));
 
   return new Promise((resolve) => {
@@ -218,12 +216,29 @@ describe('explications par structure', () => {
     assert.equal((await call(`/api/documents/${ids.d2}`, { jar })).status, 403);
   });
 
-  test(`code : ${CODE_THROTTLE.max} erreurs puis 15 minutes de blocage`, async () => {
-    for (let i = 0; i < CODE_THROTTLE.max; i++) {
-      await call(`/api/companies/${ids.s2}/unlock`, { method: 'POST', body: { code: `faux ${i}` }, ip: '192.0.2.77' });
-    }
-    const r = await call(`/api/companies/${ids.s2}/unlock`, { method: 'POST', body: { code: CODE }, ip: '192.0.2.77' });
-    assert.equal(r.status, 429);
+  const tryCode = (code, jar, ip = '192.0.2.77', id = ids.s2) => call(`/api/companies/${id}/unlock`, { method: 'POST', body: { code }, jar, ip });
+
+  test(`code : ${CODE_THROTTLE.max} erreurs dans un navigateur puis 15 minutes de blocage, sans gêner les collègues`, async () => {
+    const jar = {};
+    for (let i = 0; i < CODE_THROTTLE.max; i++) assert.equal((await tryCode(`faux ${i}`, jar)).status, 401);
+    assert.ok(jar[VISITOR_COOKIE]);
+    assert.equal((await tryCode(CODE, jar)).status, 429);
+    assert.equal((await tryCode(CODE, {})).status, 200, 'même adresse IP, autre navigateur');
+  });
+
+  test('code : un bon code oublie les erreurs d’avant', async () => {
+    const jar = {};
+    for (let i = 0; i < CODE_THROTTLE.max - 1; i++) await tryCode('faux', jar);
+    assert.equal((await tryCode(CODE, jar)).status, 200);
+    for (let i = 0; i < CODE_THROTTLE.max - 1; i++) assert.equal((await tryCode('faux', jar)).status, 401);
+  });
+
+  test(`code : sans cookie, ${CODE_THROTTLE.ipMax} erreurs par adresse et par structure`, async () => {
+    for (let i = 0; i < CODE_THROTTLE.ipMax; i++) assert.equal((await tryCode('faux', undefined)).status, 401);
+    assert.equal((await tryCode(CODE, undefined)).status, 429);
+    assert.equal((await tryCode(CODE, undefined, '192.0.2.78')).status, 200, 'autre adresse');
+    app.actions.updateCompany(ids.s3, { visibility: 'code', accessCode: 'autre code' });
+    assert.equal((await tryCode('autre code', undefined, '192.0.2.77', ids.s3)).status, 200, 'autre structure');
   });
 
   test('vue admin : un admin de structure voit les communes (en lecture) et les siennes', async () => {
@@ -375,6 +390,28 @@ describe('fiches de paie multiples', () => {
     assert.equal((await call(`/api/payslip-zones/${z1.json.id}`, { method: 'DELETE', jar })).status, 200);
   });
 
+  test('la fiche par défaut supprimée ne revient pas au redémarrage', () => {
+    app.db.prepare("INSERT OR REPLACE INTO payslip_settings (key, value) VALUES ('model_image_path', '/uploads/ancienne.png')").run();
+    migrateStructures(app.db);
+    for (const m of app.actions.listModels()) app.actions.deleteModel(m.id);
+    migrateStructures(app.db);
+    assert.equal(app.actions.listModels().length, 0);
+  });
+
+  test('explication devenue propre à une autre structure : zone cachée aux visiteurs, rendue si elle redevient commune', async () => {
+    const zone = app.actions.createZone({ model_id: ids.def, document_id: ids.d0, x: 1, y: 1, width: 2, height: 2 });
+    const publicZones = async () => (await call('/api/payslip-models')).json.models[0].zones.length;
+    assert.equal(await publicZones(), 1);
+    app.actions.updateDocument(ids.d0, { structureId: ids.s2 });
+    assert.equal(await publicZones(), 0);
+    const zonesFor = async (jar) => (await call(`/api/payslip-zones?model=${ids.def}`, { jar })).json.zones;
+    assert.deepEqual(await zonesFor(), []);
+    assert.deepEqual(await zonesFor(await loginAs('alice')), [], 'un admin d’une autre structure ne voit pas le titre');
+    assert.deepEqual((await zonesFor(await loginAs('chef'))).map((z) => [z.id, z.blocked, z.document_title]), [[zone.id, true, 'Salaire de base']]);
+    app.actions.updateDocument(ids.d0, { structureId: null });
+    assert.equal(await publicZones(), 1);
+  });
+
   test('supprimer une explication supprime ses zones', async () => {
     const zone = app.actions.createZone({ model_id: ids.def, document_id: ids.d0, x: 1, y: 1, width: 2, height: 2 });
     app.actions.deleteDocument(ids.d0);
@@ -394,6 +431,58 @@ describe('documents PDF', () => {
     assert.equal((await call('/api/pdf-files/upload', { method: 'POST', jar, form: pdfForm({ structureId: ids.s2 }) })).status, 403);
     assert.equal((await call('/api/pdf-files/upload', { method: 'POST', jar, form: pdfForm({}) })).status, 403);
     assert.equal(fs.readdirSync(app.uploadsDir).length, before, 'fichier refusé supprimé du disque');
+  });
+
+  test('une page HTML n\'est jamais acceptée ni affichée à la place d\'un PDF', async () => {
+    const jar = await loginAs('alice');
+    const send = (content, name) => {
+      const form = new FormData();
+      form.append('pdf', new Blob([content], { type: 'application/pdf' }), name);
+      form.append('structureId', ids.s1);
+      return call('/api/pdf-files/upload', { method: 'POST', jar, form });
+    };
+    const before = fs.readdirSync(app.uploadsDir).length;
+    assert.equal((await send('<script>1</script>', 'piege.html')).status, 400);
+    assert.equal((await send('<script>1</script>', 'piege.pdf')).status, 400);
+    assert.equal(fs.readdirSync(app.uploadsDir).length, before);
+    const ok = await send('%PDF-1.7 vrai', 'Planning.PDF');
+    assert.match(ok.json.filename, /\.pdf$/);
+
+    // Un ancien fichier inattendu déjà présent : téléchargé, jamais affiché.
+    fs.writeFileSync(path.join(app.uploadsDir, 'ancien.html'), '<script>1</script>');
+    const res = await fetch(`${app.base}/uploads/ancien.html`);
+    assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+    assert.equal(res.headers.get('content-disposition'), 'attachment');
+  });
+
+  test('supprimer une explication n\'efface que sa propre image', async () => {
+    const jar = await loginAs('alice');
+    const file = (name) => path.join(app.uploadsDir, name);
+    for (const f of ['autre.pdf', 'partagee.png', 'seule.png']) fs.writeFileSync(file(f), 'x');
+    app.actions.createPdfFile({ name: 'Autre', filename: '/uploads/autre.pdf', structureId: ids.s2 });
+    app.actions.createDocument({ title: 'Commune', imageUrl: '/uploads/partagee.png' });
+    const create = (imageUrl) => call('/api/documents', { method: 'POST', jar, body: { title: 'T', structureId: ids.s1, imageUrl } });
+
+    assert.equal((await create('/uploads/autre.pdf')).status, 400);
+    assert.equal((await create('/uploads/../cleardoc.db')).status, 400);
+    for (const name of ['partagee.png', 'seule.png']) {
+      const doc = await create(`/uploads/${name}`);
+      assert.equal(doc.status, 201);
+      assert.equal((await call(`/api/documents/${doc.json.id}`, { method: 'PUT', jar, body: { imageUrl: '/uploads/autre.pdf' } })).status, 400);
+      assert.equal((await call(`/api/documents/${doc.json.id}`, { method: 'DELETE', jar })).status, 200);
+    }
+    assert.deepEqual(['autre.pdf', 'partagee.png', 'seule.png'].map((f) => fs.existsSync(file(f))), [true, true, false]);
+  });
+
+  test('PDF protégé : une adresse écrite autrement ne contourne pas le code', async () => {
+    app.actions.createPdfFile({ name: 'Paie', filename: '/uploads/garde.pdf', structureId: ids.s2 });
+    fs.writeFileSync(path.join(app.uploadsDir, 'garde.pdf'), '%PDF-1.4');
+    for (const p of ['garde.pdf', 'garde%2Epdf', '%67arde.pdf', '/garde.pdf', './garde.pdf', 'x/%2e%2e/garde.pdf', 'GARDE.PDF', 'garde.pdf%20', 'garde.pdf.', 'x%5C..%5Cgarde.pdf', 'garde.pdf::$DATA', 'garde%ZZ.pdf']) {
+      const status = await new Promise((resolve, reject) => {
+        http.get(`${app.base}/uploads/`, { path: `/uploads/${p}` }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+      });
+      assert.ok(status >= 400, `${p} : ${status}`);
+    }
   });
 
   test('PDF d\'une structure protégée : liste et fichier fermés sans code', async () => {
@@ -520,6 +609,32 @@ describe('Kosmy Board : admins de structure', () => {
     assert.throws(() => provisionBoardAccount(app.db, {
       issuer, sub: 'sub-dana', body: { role: 'structure_admin', values: { structure: 'inconnue' } },
     }), /select/);
+  });
+});
+
+describe('Kosmy Board : structures gardées d\'une connexion à l\'autre', () => {
+  const issuer = 'https://kb.example/oidc';
+  const signIn = (values) => provisionBoardAccount(app.db, { issuer, sub: 'sub-eve', body: { name: 'Eve', role: 'structure_admin', values }, atLogin: true });
+  const eve = () => app.db.prepare("SELECT * FROM admin_users WHERE kosmy_board_sub = 'sub-eve'").get();
+  const structures = () => adminScope(app.db, eve()).structureIds.sort();
+
+  test('nouveau compte sans structure : refusé, jamais une structure au hasard', () => {
+    assert.throws(() => signIn({ canGenerateVideos: true }), /structureRequired/);
+    assert.throws(() => signIn(undefined), /structureRequired/);
+    assert.equal(eve(), undefined);
+  });
+
+  test('la liste réglée dans ClearDoc reste tant que le Board ne change pas la structure', () => {
+    signIn({ structure: ids.s1 });
+    setAccountStructures(app.db, eve().id, [ids.s1, ids.s2]);
+    signIn({ structure: ids.s1 });
+    signIn({ canGenerateVideos: false });
+    assert.deepEqual(structures(), [ids.s1, ids.s2].sort());
+    setAccountStructures(app.db, eve().id, [ids.s2]);
+    signIn({ structure: ids.s1 });
+    assert.deepEqual(structures(), [ids.s2], 'une structure retirée dans ClearDoc ne revient pas');
+    signIn({ structure: ids.s3 });
+    assert.deepEqual(structures(), [ids.s3], 'changée dans le Board : appliquée');
   });
 });
 

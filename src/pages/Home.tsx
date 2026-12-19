@@ -25,6 +25,9 @@ const EXAMPLE_LINES: [string, string, string][] = [
   ['Net à payer', '1 587,82 €', '#EADBC6'],
 ];
 
+/** Ancres de cette page : toute autre ancre est un ancien lien vers une explication. */
+const PAGE_ANCHORS = new Set(['accueil', 'structures', 'actions', 'cleary', 'contenu']);
+
 /** Page d'accueil : choix de la structure, puis ce que l'on veut faire. */
 export function Home() {
   const navigate = useNavigate();
@@ -35,7 +38,8 @@ export function Home() {
 
   // Anciens liens directs (/#id) : l'explication est maintenant sur /explications.
   useEffect(() => {
-    if (location.hash.length > 1) navigate(`/explications${location.hash}`, { replace: true });
+    const anchor = location.hash.slice(1);
+    if (anchor && !PAGE_ANCHORS.has(anchor)) navigate(`/explications${location.hash}`, { replace: true });
   }, [location.hash, navigate]);
 
   const actions = [

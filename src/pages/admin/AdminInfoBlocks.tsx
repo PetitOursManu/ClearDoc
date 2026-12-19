@@ -13,6 +13,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { AdminPageHeader } from '@/components/admin/AdminLayout';
+import { DialogError } from '@/components/DialogError';
 import { RichTextEditor } from '@/components/RichTextEditor';
 import { InfoBlockView, blockSpan } from '@/components/InfoBlockView';
 import { useAuth } from '@/contexts/AuthContext';
@@ -293,6 +294,7 @@ export function AdminInfoBlocks() {
 
   const startAdd = (type: InfoBlockType) => {
     setAdding(false);
+    setError(null);
     setDraft({
       id: '', structureId: scopeId, type, title: type === 'divider' ? '' : typeLabel(type),
       content: { ...DEFAULT_CONTENT[type] }, style: { ...DEFAULT_STYLE, background: type === 'divider' ? 'none' : 'card' },
@@ -355,7 +357,7 @@ export function AdminInfoBlocks() {
         description="Les informations pratiques de chaque structure : textes, contacts, liens, images, boutons… Elles s’affichent dans « Informations et documents », au-dessus des documents PDF."
         actions={editable && <Button onClick={() => setAdding(true)} className="gap-2"><Plus className="h-4 w-4" />Ajouter un bloc</Button>}
       />
-      {error && (
+      {error && !draft && (
         <div role="alert" className="mb-4 flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-300">
           <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />{error}
         </div>
@@ -387,7 +389,7 @@ export function AdminInfoBlocks() {
                     <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Monter"><ArrowUp className="h-4 w-4" /></Button>
                     <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => move(i, 1)} disabled={i === list.length - 1} aria-label="Descendre"><ArrowDown className="h-4 w-4" /></Button>
                     <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => toggleVisible(b)} aria-label={b.visible ? 'Masquer' : 'Afficher'}>{b.visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</Button>
-                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => setDraft(JSON.parse(JSON.stringify(b)))} aria-label="Modifier"><Pencil className="h-4 w-4" /></Button>
+                    <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => { setError(null); setDraft(JSON.parse(JSON.stringify(b))); }} aria-label="Modifier"><Pencil className="h-4 w-4" /></Button>
                     <Button variant="ghost" size="icon" className="h-8 w-8 text-red-600" onClick={() => remove(b)} aria-label="Supprimer"><Trash2 className="h-4 w-4" /></Button>
                   </span>
                 ) : <Lock className="h-4 w-4 ml-auto text-muted-foreground" aria-label="lecture seule" />}
@@ -455,6 +457,7 @@ export function AdminInfoBlocks() {
                   </div>
                 </div>
               </div>
+              <DialogError message={error} />
               <DialogFooter className="gap-2">
                 <Button variant="outline" onClick={() => setDraft(null)}>Annuler</Button>
                 <Button onClick={save} disabled={saving}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Enregistrer'}</Button>

@@ -1,5 +1,5 @@
 import { useState, useMemo, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, Plus, Lock } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 import { SearchBar } from '@/components/SearchBar';
@@ -33,6 +33,8 @@ function App() {
   const { isAdmin, isFullAdmin, canManage, structureIds, loading: authLoading } = useAuth();
   const { selectedId, selected, structures, accessVersion } = useStructure();
   const navigate = useNavigate();
+  // Explication ouverte (/explications#id) : suit les liens du menu et de Cleary comme l'historique.
+  const selectedItemId = useLocation().hash.slice(1) || null;
   const {
     data: initialPayslipItems, loading: dataLoading, error: dataError, locked,
   } = usePayslipData({
@@ -53,7 +55,6 @@ function App() {
   const [payslipItems, setPayslipItems] = useState<PayslipItem[]>([]);
   const [editingItem, setEditingItem] = useState<PayslipItem | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
-  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
   const hasError = dataError || categoriesError;
   const errorMessage = () => {
@@ -62,17 +63,6 @@ function App() {
     if (categoriesError) return 'Impossible de récupérer les catégories - Utilisation des catégories par défaut';
     return '';
   };
-
-  // Gestion du hash de l'URL pour la vue détaillée
-  useEffect(() => {
-    const handleHashChange = () => {
-      const hash = window.location.hash.slice(1);
-      setSelectedItemId(hash || null);
-    };
-    handleHashChange();
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
-  }, []);
 
   // Synchronisation des données chargées
   useEffect(() => {
@@ -124,21 +114,18 @@ function App() {
     setActionError(msg);
   };
 
+  /** Une erreur est rendue à la fenêtre d'édition, qui reste ouverte avec le texte saisi. */
   const handleSave = async (updatedItem: PayslipItem) => {
     if (isAdmin) {
       setActionError(null);
-      try {
-        if (!editingItem?.id) {
-          // Création
-          const created = await createDocument({ ...updatedItem, id: uuidv4() });
-          setPayslipItems(items => [{ ...updatedItem, ...created, editable: true }, ...items]);
-        } else {
-          // Mise à jour
-          const saved = await updateDocument(editingItem.id, updatedItem);
-          setPayslipItems(items => items.map(i => i.id === editingItem.id ? { ...updatedItem, ...saved, editable: true } : i));
-        }
-      } catch (err) {
-        handleActionError(err);
+      if (!editingItem?.id) {
+        // Création
+        const created = await createDocument({ ...updatedItem, id: uuidv4() });
+        setPayslipItems(items => [{ ...updatedItem, ...created, editable: true }, ...items]);
+      } else {
+        // Mise à jour
+        const saved = await updateDocument(editingItem.id, updatedItem);
+        setPayslipItems(items => items.map(i => i.id === editingItem.id ? { ...updatedItem, ...saved, editable: true } : i));
       }
     } else {
       setPayslipItems(items => items.map(i => i.id === updatedItem.id ? updatedItem : i));
@@ -153,14 +140,14 @@ function App() {
     try {
       await deleteDocument(item.id);
       setPayslipItems(items => items.filter(i => i.id !== item.id));
-      if (selectedItemId === item.id) window.location.hash = '';
+      if (selectedItemId === item.id) navigate('/explications', { replace: true });
     } catch (err) {
       handleActionError(err);
     }
   };
 
   const handleBack = () => {
-    window.location.hash = '';
+    navigate('/explications');
   };
 
   const resultsCount = filteredItems.length;

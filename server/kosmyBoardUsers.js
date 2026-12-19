@@ -49,6 +49,7 @@ const TEXTS = {
     'field.structure.label': 'Structure',
     'field.structure.help': 'La structure que cette personne administre.',
     'err.users.select': '« {field} » : choix inconnu.',
+    'err.users.structureRequired': 'Choisissez la structure que cette personne administre.',
     'field.canGenerateVideos.label': 'Peut générer des vidéos',
     'field.canGenerateVideos.help': 'Génération des vidéos explicatives (Génération vidéo) : elle consomme les crédits des API d\'IA et de voix de l\'instance.',
 
@@ -77,6 +78,7 @@ const TEXTS = {
     'field.structure.label': 'Structure',
     'field.structure.help': 'The structure this person manages.',
     'err.users.select': '"{field}": unknown choice.',
+    'err.users.structureRequired': 'Choose the structure this person manages.',
     'field.canGenerateVideos.label': 'Can generate videos',
     'field.canGenerateVideos.help': 'Generating the explainer videos (Video generator) uses the instance\'s AI and voice API credits.',
 

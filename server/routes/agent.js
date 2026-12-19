@@ -15,12 +15,15 @@ import {
   AGENT_KEY, AGENT_STT_KEY, AgentError, PROVIDERS, STT_PROVIDERS, UNKNOWN, agentReady, callModel, collectCorpus,
   contextMessage, effectiveChat, effectiveStt, readAgentSettings, retrieve, saveAgentSettings, systemPrompt, tokens, transcribe,
 } from '../agent.js';
+import { createCounter, visitorId } from '../visitor.js';
 import { readSiteSettings } from './admin.js';
 
 export const UNKNOWN_ANSWER = 'Je ne trouve pas la réponse dans les informations de ClearDoc. Essayez avec d’autres mots, ou regardez la liste des explications. Pour une question sur votre situation personnelle, adressez-vous au service paie de votre structure.';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
+/** Une adresse IP peut être celle de tout un établissement : limite par heure multipliée. */
+export const IP_FACTOR = 10;
 
 /**
  * @param {object} o
@@ -30,10 +33,11 @@ const DAY = 24 * HOUR;
  * @param {object} o.sessions
  * @param {object} o.access
  * @param {import('express').RequestHandler} o.requireFullAdmin
+ * @param {boolean} [o.secure]  cookie Secure même sans HTTPS détecté (production)
  * @param {typeof fetch} [o.fetchImpl]
  * @param {() => number} [o.now]
  */
-export function createAgentRouter({ db, getSetting, setSetting, sessions, access, requireFullAdmin, fetchImpl = fetch, now = Date.now }) {
+export function createAgentRouter({ db, getSetting, setSetting, sessions, access, requireFullAdmin, secure = process.env.NODE_ENV === 'production', fetchImpl = fetch, now = Date.now }) {
   const router = express.Router();
   const audioUpload = multer({
     storage: multer.memoryStorage(),
@@ -56,16 +60,26 @@ export function createAgentRouter({ db, getSetting, setSetting, sessions, access
     res.status(500).json({ error: 'Erreur interne du serveur' });
   };
 
-  /** Compteur glissant dans login_throttle ; true si la limite est atteinte. */
+  const counter = createCounter(db, now);
+
+  /** Compte une demande ; true si la limite de cette période est déjà atteinte. */
   function overLimit(key, max, windowMs) {
-    const t = now();
-    const row = db.prepare('SELECT * FROM login_throttle WHERE key = ?').get(key);
-    const fresh = !row || row.first_at + windowMs <= t;
-    const count = fresh ? 1 : row.count + 1;
-    if (!fresh && row.count >= max) return true;
-    db.prepare(`INSERT INTO login_throttle (key, count, first_at, blocked_until) VALUES (?, ?, ?, NULL)
-                ON CONFLICT(key) DO UPDATE SET count = excluded.count, first_at = excluded.first_at`)
-      .run(key, count, fresh ? t : row.first_at);
+    if (counter.reached(key, max, windowMs)) return true;
+    counter.add(key, max, windowMs);
+    return false;
+  }
+
+  /**
+   * Limite par heure : par navigateur, et bien plus haute par adresse IP (partagée au
+   * travail). Une demande refusée ne compte pas : elle n'use pas la part des collègues.
+   */
+  function tooManyQuestions(req, res, perHour) {
+    const limits = [
+      [`agent:v:${visitorId(req, res, { secure })}`, perHour],
+      [`agent:ip:${req.ip}`, perHour * IP_FACTOR],
+    ];
+    if (limits.some(([key, max]) => counter.reached(key, max, HOUR))) return true;
+    for (const [key, max] of limits) counter.add(key, max, HOUR);
     return false;
   }
 
@@ -128,7 +142,7 @@ export function createAgentRouter({ db, getSetting, setSetting, sessions, access
       const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
       if (!message) return res.status(400).json({ error: 'Écrivez votre question' });
       if (message.length > 500) return res.status(400).json({ error: 'Question trop longue (500 caractères au plus)' });
-      if (overLimit(`agent:ip:${req.ip}`, settings.perHour, HOUR)) {
+      if (tooManyQuestions(req, res, settings.perHour)) {
         return res.status(429).json({ error: 'Vous avez posé beaucoup de questions : réessayez dans une heure.' });
       }
       if (overLimit(`agent:day:${new Date(now()).toISOString().slice(0, 10)}`, settings.perDay, DAY)) {
@@ -154,7 +168,7 @@ export function createAgentRouter({ db, getSetting, setSetting, sessions, access
       try {
         if (uploadErr) return res.status(400).json({ error: uploadErr.code === 'LIMIT_FILE_SIZE' ? 'Enregistrement trop long' : 'Enregistrement refusé' });
         if (!req.file) return res.status(400).json({ error: 'Aucun enregistrement reçu' });
-        if (overLimit(`agent:ip:${req.ip}`, settings.perHour, HOUR)) {
+        if (tooManyQuestions(req, res, settings.perHour)) {
           return res.status(429).json({ error: 'Vous avez posé beaucoup de questions : réessayez dans une heure.' });
         }
         const text = await transcribe({ settings, apiKey: getSetting(AGENT_STT_KEY), audio: req.file.buffer, mimetype: req.file.mimetype, fetchImpl });

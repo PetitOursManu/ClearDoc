@@ -68,18 +68,15 @@ export function AdminExplanations() {
     setDialogOpen(true);
   };
 
+  /** Une erreur est rendue à la fenêtre d'édition, qui reste ouverte avec le texte saisi. */
   const save = async (item: PayslipItem) => {
     setError(null);
-    try {
-      if (!editing?.id) {
-        const created = await createDocument({ ...item, id: uuidv4() });
-        setItems(prev => [{ ...item, ...created, editable: true }, ...prev]);
-      } else {
-        const saved = await updateDocument(editing.id, item);
-        setItems(prev => prev.map(i => (i.id === editing.id ? { ...item, ...saved, editable: true } : i)));
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Enregistrement impossible');
+    if (!editing?.id) {
+      const created = await createDocument({ ...item, id: uuidv4() });
+      setItems(prev => [{ ...item, ...created, editable: true }, ...prev]);
+    } else {
+      const saved = await updateDocument(editing.id, item);
+      setItems(prev => prev.map(i => (i.id === editing.id ? { ...item, ...saved, editable: true } : i)));
     }
   };
 
