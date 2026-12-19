@@ -1,18 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Circle, Clapperboard, Download, FileText, PenLine, Search, Sparkles, Trash2, Video, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, Clapperboard, Download, FileText, PenLine, Search, SlidersHorizontal, Sparkles, Trash2, Video, XCircle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
-import { Textarea } from '@/components/ui/textarea';
 import { DialogError } from '@/components/DialogError';
 import {
-  API_CONFIG, discardVideo, getPendingVideo, PendingVideo, publishVideo, streamSSE, VideoScene, writeVideoScript,
+  API_CONFIG, discardVideo, GeneratedVideo, getPendingVideo, PendingVideo, publishVideo, streamSSE, VideoScene, writeVideoScript,
 } from '@/config/apiConfig';
 import { PayslipItem } from '@/types/payslip';
-import { lookToRequest, VideoLook } from './look';
+import { SCENE_LABELS, VideoJob, VideoLook } from './look';
 import { Section, Spinner } from './parts';
+import { SceneFields } from './SceneFields';
 
 const STAGES = [
   { step: 'ai', label: 'Texte' },
@@ -23,69 +22,32 @@ const STAGES = [
 /** Vitesse moyenne de lecture d'une voix-off en français (mots par seconde). */
 const WORDS_PER_SECOND = 2.6;
 
-const TYPE_LABELS: Record<string, string> = {
-  intro: 'Introduction', idee: 'Idée', chiffre: 'Chiffre', ligne: 'Ligne de la fiche', etapes: 'Étapes', resume: 'Résumé',
-};
-
 function SceneEditor({ scene, index, onChange, onRemove }: { scene: VideoScene; index: number; onChange: (s: VideoScene) => void; onRemove?: () => void }) {
-  const id = `scene-${index}`;
-  const set = (fields: Partial<VideoScene>) => onChange({ ...scene, ...fields });
   return (
     <li className="rounded-2xl border border-border p-4 space-y-3">
       <div className="flex items-center gap-2">
         <span className="h-7 w-7 rounded-full bg-muted grid place-items-center text-sm font-bold">{index + 1}</span>
-        {scene.type && <Badge variant="secondary">{TYPE_LABELS[scene.type] ?? scene.type}</Badge>}
+        {scene.type && <Badge variant="secondary">{SCENE_LABELS[scene.type] ?? scene.type}</Badge>}
         {onRemove && <Button type="button" variant="ghost" size="icon" className="ml-auto h-9 w-9" onClick={onRemove} aria-label={`Retirer la scène ${index + 1}`}><Trash2 className="h-4 w-4" /></Button>}
       </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={`${id}-voix`}>Ce que dit la voix</Label>
-        <Textarea id={`${id}-voix`} rows={3} maxLength={600} value={scene.voix} onChange={e => set({ voix: e.target.value })} />
-      </div>
-      <div className="grid sm:grid-cols-2 gap-3">
-        <div className="space-y-1.5">
-          <Label htmlFor={`${id}-titre`}>Titre</Label>
-          <Input id={`${id}-titre`} maxLength={60} value={scene.titre} onChange={e => set({ titre: e.target.value })} />
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor={`${id}-ecran`}>Texte à l’écran</Label>
-          <Input id={`${id}-ecran`} maxLength={80} value={scene.ecran} onChange={e => set({ ecran: e.target.value })} />
-        </div>
-        {scene.type === 'ligne' && (
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-libelle`}>Ligne de la fiche de paie</Label>
-            <Input id={`${id}-libelle`} maxLength={60} value={scene.libelle ?? ''} onChange={e => set({ libelle: e.target.value })} />
-          </div>
-        )}
-        {typeof scene.chiffre === 'number' && (
-          <div className="space-y-1.5">
-            <Label htmlFor={`${id}-chiffre`}>Chiffre d’exemple</Label>
-            <div className="flex gap-2">
-              <Input id={`${id}-chiffre`} type="number" step="any" value={scene.chiffre} onChange={e => set({ chiffre: Number(e.target.value) })} />
-              <Input maxLength={6} value={scene.suffixe ?? ''} onChange={e => set({ suffixe: e.target.value })} aria-label="Unité" className="w-20" />
-            </div>
-          </div>
-        )}
-      </div>
-      {scene.etapes && scene.etapes.length > 0 && (
-        <div className="space-y-1.5">
-          <Label htmlFor={`${id}-etapes`}>Points affichés (un par ligne, 4 au plus)</Label>
-          <Textarea id={`${id}-etapes`} rows={Math.min(Math.max(scene.etapes.length, 2), 4)} value={scene.etapes.join('\n')} onChange={e => set({ etapes: e.target.value.split('\n').slice(0, 4) })} />
-        </div>
-      )}
+      <SceneFields scene={scene} id={`scene-${index}`} onChange={onChange} />
     </li>
   );
 }
 
 /** Création d'une vidéo : choisir l'explication, relire le texte, créer, valider. */
-export function CreateTab({ documents, withVideo, look, blocked, selectedId, onSelect, onPublished }: {
+export function CreateTab({ documents, withVideo, look, blocked, selectedId, job, onSelect, onPublished, onEdit }: {
   documents: PayslipItem[];
   withVideo: Set<string>;
   look: VideoLook;
   /** Ce qui manque pour créer une vidéo, ou null. */
   blocked: { text: boolean; video: string | null };
   selectedId: string | null;
+  /** Vidéo modifiée à fabriquer, demandée depuis la fenêtre « Modifier ». */
+  job: VideoJob | null;
   onSelect: (id: string | null) => void;
   onPublished: () => void;
+  onEdit: (video: GeneratedVideo) => void;
 }) {
   const [query, setQuery] = useState('');
   const [scenes, setScenes] = useState<VideoScene[] | null>(null);
@@ -100,6 +62,7 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, onS
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const topRef = useRef<HTMLDivElement>(null);
+  const lastJob = useRef(0);
 
   const doc = documents.find(d => d.id === selectedId) ?? null;
   const shown = useMemo(() => {
@@ -140,9 +103,8 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, onS
     try { setScenes((await writeVideoScript(doc.id, look.engine)).scenes); } catch (err) { setError(err instanceof Error ? err.message : 'Écriture impossible'); } finally { setWriting(false); }
   };
 
-  const create = async () => {
-    if (!doc) return;
-    if (result && !published && !window.confirm(`La vidéo de « ${result.title} » n’est pas encore validée. Créer la nouvelle quand même ?`)) return;
+  const run = async (j: Omit<VideoJob, 'id'>) => {
+    let ready = false;
     setRunning(true);
     setStage('ai');
     setProgress(0);
@@ -151,19 +113,38 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, onS
     setPublished(false);
     setError(null);
     try {
-      await streamSSE(`${API_CONFIG.adminVideosUrl}/generate/${doc.id}`, data => {
+      await streamSSE(j.url, data => {
         if (data.step) setStage(data.step);
         if (typeof data.progress === 'number') setProgress(data.progress);
         if (data.message) setMessage(data.message);
         if (data.error) setError(data.error);
-        if (data.done && data.videoUrl) setResult({ documentId: doc.id, title: doc.title, videoUrl: data.videoUrl, at: Date.now() });
-      }, { body: JSON.stringify({ ...lookToRequest(look), ...(scenes ? { script: scenes } : {}) }) });
+        if (data.done && data.videoUrl) {
+          ready = true;
+          setResult({ documentId: j.documentId, title: j.title, videoUrl: data.videoUrl, at: Date.now() });
+        }
+      }, { body: JSON.stringify(j.body) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Création impossible');
     } finally {
       setRunning(false);
+      // Échec : la vidéo qui attendait sa validation est toujours là.
+      if (!ready) getPendingVideo().then(r => showPending(r.pending)).catch(() => {});
     }
   };
+
+  const create = () => {
+    if (!doc) return;
+    if (result && !published && !window.confirm(`La vidéo de « ${result.title} » n’est pas encore validée : la nouvelle la remplacera. Continuer ?`)) return;
+    run({ url: `${API_CONFIG.adminVideosUrl}/generate/${doc.id}`, body: { look, ...(scenes ? { script: scenes } : {}) }, documentId: doc.id, title: doc.title });
+  };
+
+  const runNow = useRef(run);
+  runNow.current = run;
+  useEffect(() => {
+    if (!job || job.id === lastJob.current) return;
+    lastJob.current = job.id;
+    runNow.current(job);
+  }, [job]);
 
   const publish = async () => {
     if (!result) return;
@@ -186,7 +167,7 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, onS
   return (
     <div ref={topRef} className="space-y-6 scroll-mt-24">
       {result && (
-          <Section title={published ? 'Vidéo publiée' : 'Vidéo à valider'} icon={<Video className="h-5 w-5 text-muted-foreground" />} help={<>Explication : <strong className="text-foreground">{result.title}</strong></>}>
+          <Section title={published ? 'Vidéo publiée' : 'Vidéo à valider'} icon={<Video className="h-5 w-5 text-muted-foreground" />} help={<>Explication : <strong className="text-foreground">{result.title}</strong>{!published && withVideo.has(result.documentId) && '. La vidéo en ligne reste visible jusqu’à votre validation.'}</>}>
             <div className="space-y-4">
               <video key={result.at} controls className="w-full max-h-[70vh] rounded-2xl bg-slate-950">
                 <source src={`${result.videoUrl}?t=${result.at}`} type="video/mp4" />
@@ -197,6 +178,7 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, onS
                 ) : (
                   <>
                     <Button onClick={publish} disabled={busy} className="gap-2">{busy ? <Spinner /> : <CheckCircle2 className="h-4 w-4" />}Valider et publier</Button>
+                    <Button onClick={() => onEdit(result)} disabled={busy} variant="outline" className="gap-2"><SlidersHorizontal className="h-4 w-4" />Modifier</Button>
                     <Button onClick={reject} disabled={busy} variant="outline" className="gap-2"><XCircle className="h-4 w-4" />Rejeter</Button>
                   </>
                 )}

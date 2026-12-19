@@ -11,10 +11,11 @@ import {
 import { PayslipItem } from '@/types/payslip';
 import { AiTab } from './video/AiTab';
 import { CreateTab } from './video/CreateTab';
+import { EditVideoDialog } from './video/EditVideoDialog';
 import { EngineTab } from './video/EngineTab';
 import { LibraryTab } from './video/LibraryTab';
 import { LookTab } from './video/LookTab';
-import { DEFAULT_LOOK, lookFromSettings, VideoLook } from './video/look';
+import { DEFAULT_LOOK, lookFromSettings, VideoJob, VideoLook } from './video/look';
 
 type TabId = 'creer' | 'videos' | 'apparence' | 'ia' | 'moteur';
 
@@ -44,6 +45,8 @@ export function VideoGenerator() {
   const [look, setLook] = useState<VideoLook>(DEFAULT_LOOK);
   const [watermarkUrl, setWatermarkUrl] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ video: GeneratedVideo; published: boolean } | null>(null);
+  const [job, setJob] = useState<VideoJob | null>(null);
 
   const refreshVideos = useCallback(() => getGeneratedVideos().then(r => setVideos(r.videos ?? [])).catch(() => {}), []);
 
@@ -69,6 +72,9 @@ export function VideoGenerator() {
     !ai.voice.ready && 'régler la voix',
     !engineReady && (remotion.installing ? 'attendre la fin de l’installation du moteur' : remotion.installed ? 'mettre à jour le moteur' : 'installer le moteur'),
   ].filter(Boolean);
+  /** Ce qui empêche toute création, même en gardant le texte et la voix. */
+  const noRender = !canGenerateVideos ? 'Votre compte n’est pas autorisé à créer des vidéos.'
+    : engineReady ? null : 'Le moteur vidéo n’est pas prêt : voyez l’onglet « Moteur ».';
   const blocked = {
     text: !canGenerateVideos || !ai.text.ready,
     video: !canGenerateVideos
@@ -78,11 +84,12 @@ export function VideoGenerator() {
   const tabs: { id: TabId; label: string; content: ReactNode }[] = [
     {
       id: 'creer', label: 'Créer',
-      content: <CreateTab documents={documents} withVideo={new Set(videos.map(v => v.documentId))} look={look} blocked={blocked} selectedId={selectedId} onSelect={setSelectedId} onPublished={refreshVideos} />,
+      content: <CreateTab documents={documents} withVideo={new Set(videos.map(v => v.documentId))} look={look} blocked={blocked} selectedId={selectedId} job={job}
+        onSelect={setSelectedId} onPublished={refreshVideos} onEdit={video => setEditing({ video, published: false })} />,
     },
     {
       id: 'videos', label: `Vidéos publiées (${videos.length})`,
-      content: <LibraryTab videos={videos} onDeleted={id => setVideos(v => v.filter(x => x.documentId !== id))} onRemake={id => { setSelectedId(id); setTab('creer'); }} />,
+      content: <LibraryTab videos={videos} onDeleted={id => setVideos(v => v.filter(x => x.documentId !== id))} onEdit={video => setEditing({ video, published: true })} />,
     },
     { id: 'apparence', label: 'Apparence', content: <LookTab look={look} onChange={setLook} watermarkUrl={watermarkUrl} onWatermark={setWatermarkUrl} /> },
     { id: 'ia', label: 'IA et voix', content: <AiTab data={ai} onSaved={setAi} canTest={canGenerateVideos} /> },
@@ -106,6 +113,11 @@ export function VideoGenerator() {
           <TabsContent key={t.id} value={t.id} forceMount={t.id === 'creer' ? true : undefined} className="data-[state=inactive]:hidden">{t.content}</TabsContent>
         ))}
       </Tabs>
+      {editing && (
+        <EditVideoDialog key={editing.video.videoUrl} video={editing.video} published={editing.published} defaultLook={look} watermarkUrl={watermarkUrl}
+          ready={{ text: ai.text.ready, voice: ai.voice.ready, blocked: noRender }} onClose={() => setEditing(null)}
+          onStart={next => { setJob(j => ({ ...next, id: (j?.id ?? 0) + 1 })); setTab('creer'); }} />
+      )}
     </div>
   );
 }

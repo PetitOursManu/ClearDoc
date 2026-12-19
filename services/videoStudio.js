@@ -9,12 +9,11 @@
 
 import fs from 'fs';
 import path from 'path';
-import { slugify, toPascalCase, audioToFrames, audioExtension, parseModelJson } from './videoGenerator.js';
-import { audioSeconds } from './audioDuration.js';
+import { framesOf, slugify, toPascalCase, parseModelJson } from './videoGenerator.js';
+import { FIT_TSX, PALETTES } from './videoLook.js';
 
 export const FPS = 30;
 export const FORMATS = { landscape: { width: 1920, height: 1080 }, portrait: { width: 1080, height: 1920 } };
-export const TRANSITION_STYLES = ['doux', 'dynamique', 'creatif'];
 const TRANSITION_FRAMES = 18;
 const TAIL_FRAMES = 24; // silence après chaque voix-off (> durée des transitions)
 
@@ -31,45 +30,75 @@ const ICONS = {
  * 1. Scènes (écrites par l'IA choisie)
  * ============================================================ */
 
+/** Types de scènes et champs affichés, communs à l'écriture et à la remise en scène. */
+const DISPLAY_RULES = `Types possibles :
+- "intro" : présente le sujet (toujours la 1re scène)
+- "idee" : une idée simple, avec une icône
+- "chiffre" : un nombre clé d'exemple (montant, taux, durée)
+- "ligne" : montre la ligne sur une fiche de paie d'exemple (libellé + montant d'exemple)
+- "etapes" : 2 à 4 étapes ou éléments courts
+- "resume" : ce qu'il faut retenir (toujours la dernière scène)`;
+const DISPLAY_FIELDS = `- "ecran" : l'idée clé affichée, 8 mots au plus
+- "icone" : un mot parmi ${Object.keys(ICONS).join(', ')}
+- "chiffre" et "suffixe" : seulement pour "chiffre" et "ligne" (ex. 1980.5 et "€"), sinon null et ""
+- "libelle" : seulement pour "ligne", le libellé tel qu'il apparaît sur une fiche de paie
+- "etapes" : seulement pour "etapes" et "resume", 2 à 4 textes de 6 mots au plus`;
+
 export function studioPrompt(titre, description) {
   return `Tu prépares une courte vidéo pédagogique (40 à 80 secondes) qui explique une ligne de fiche de paie à des salariés de tous âges, pas forcément à l'aise avec les chiffres.
 
 TITRE : ${titre}
 EXPLICATION : ${description}
 
-Découpe en 3 à 5 scènes. Types possibles :
-- "intro" : présente le sujet (toujours la 1re scène)
-- "idee" : une idée simple, avec une icône
-- "chiffre" : un nombre clé d'exemple (montant, taux, durée)
-- "ligne" : montre la ligne sur une fiche de paie d'exemple (libellé + montant d'exemple)
-- "etapes" : 2 à 4 étapes ou éléments courts
-- "resume" : ce qu'il faut retenir (toujours la dernière scène)
+Découpe en 3 à 5 scènes. ${DISPLAY_RULES}
 
 Pour chaque scène :
 - "type" : un des types ci-dessus
 - "titre" : 2 à 5 mots
 - "voix" : la voix-off, 2 à 3 phrases simples et chaleureuses (vouvoiement), sans sigle non expliqué
-- "ecran" : l'idée clé affichée, 8 mots au plus
-- "icone" : un mot parmi ${Object.keys(ICONS).join(', ')}
-- "chiffre" et "suffixe" : seulement pour "chiffre" et "ligne" (ex. 1980.5 et "€"), sinon null et ""
-- "libelle" : seulement pour "ligne", le libellé tel qu'il apparaît sur une fiche de paie
-- "etapes" : seulement pour "etapes" et "resume", 2 à 4 textes de 6 mots au plus
+${DISPLAY_FIELDS}
 
 Règles : les chiffres sont des exemples (le dire une fois) ; aucun lien, aucune adresse de site ; aucun message politique ou jugement ; rester factuel et rassurant.
 
 Réponds UNIQUEMENT en JSON : {"scenes":[{"type":"intro","titre":"…","voix":"…","ecran":"…","icone":"info","chiffre":null,"suffixe":"","libelle":"","etapes":[]}]}`;
 }
 
-/** Scènes nettoyées (types, longueurs, icônes, nombres). */
-export function normalizeScenes(raw) {
+/** Demande de remise en scène : les voix sont déjà enregistrées, seul l'affichage change. */
+export function restagePrompt(titre, description, voices) {
+  return `Tu refais l'affichage d'une courte vidéo pédagogique qui explique une ligne de fiche de paie à des salariés. La voix-off est déjà enregistrée : elle ne change pas.
+
+TITRE : ${titre}
+EXPLICATION : ${description}
+
+VOIX-OFF, scène par scène :
+${voices.map((v, i) => `${i + 1}. ${v}`).join('\n')}
+
+Pour chacune de ces ${voices.length} scènes, dans le même ordre, choisis ce qui s'affiche pendant que la voix parle. ${DISPLAY_RULES}
+
+Pour chaque scène :
+- "type" : un des types ci-dessus
+- "titre" : 2 à 5 mots
+${DISPLAY_FIELDS}
+
+Règles : ce qui s'affiche doit correspondre à ce que dit la voix ; un chiffre ne s'affiche que s'il est dit par la voix ou écrit dans l'explication ; aucun lien, aucun jugement.
+
+Réponds UNIQUEMENT en JSON, avec exactement ${voices.length} scènes : {"scenes":[{"type":"intro","titre":"…","ecran":"…","icone":"info","chiffre":null,"suffixe":"","libelle":"","etapes":[]}]}`;
+}
+
+/**
+ * Scènes nettoyées (types, longueurs, icônes, nombres). `edited` : scènes d'un projet,
+ * dont l'ordre, les types et les voix (`audio`) choisis par l'admin sont respectés.
+ */
+export function normalizeScenes(raw, { edited = false } = {}) {
   const list = Array.isArray(raw?.scenes) ? raw.scenes : [];
-  const out = list.slice(0, 6).map((s, i) => {
+  const typed = list.some((s) => SCENE_TYPES.includes(s?.type));
+  const out = list.slice(0, edited ? 8 : 6).map((s, i) => {
     let type = SCENE_TYPES.includes(s?.type) ? s.type : 'idee';
     const chiffre = typeof s?.chiffre === 'number' && Number.isFinite(s.chiffre) ? s.chiffre : null;
     if ((type === 'chiffre' || type === 'ligne') && chiffre === null) type = 'idee';
     const etapes = Array.isArray(s?.etapes) ? s.etapes.map((e) => String(e).trim().slice(0, 60)).filter(Boolean).slice(0, 4) : [];
     if (type === 'etapes' && etapes.length < 2) type = 'idee';
-    const voix = String(s?.voix || '').trim().slice(0, 600);
+    const voix = String(s?.voix || '').trim().slice(0, edited ? 1200 : 600);
     return {
       id: slugify(`scene${i + 1}`),
       type,
@@ -82,9 +111,10 @@ export function normalizeScenes(raw) {
       decimals: chiffre !== null && !Number.isInteger(chiffre) ? 2 : 0,
       libelle: String(s?.libelle || s?.titre || '').trim().slice(0, 60),
       etapes,
+      ...(edited ? { audio: s?.audio || null } : {}),
     };
   }).filter((s) => s.voix);
-  if (out.length) {
+  if (out.length && !(edited && typed)) {
     out[0].type = 'intro';
     if (out.length > 1 && out[out.length - 1].type !== 'resume') {
       const last = out[out.length - 1];
@@ -98,6 +128,14 @@ export async function generateStudioScenes({ titre, description, writeText }) {
   const scenes = normalizeScenes(parseModelJson(await writeText(studioPrompt(titre, description), { temperature: 0.6 })));
   if (!scenes.length) throw new Error('Aucune scène générée par l’IA');
   return scenes;
+}
+
+/** L'IA refait ce qui s'affiche ; les voix (texte et son) restent celles des scènes données. */
+export async function restageStudioScenes({ titre, description, scenes, writeText }) {
+  const asked = restagePrompt(titre, description, scenes.map((s) => s.voix));
+  const shown = parseModelJson(await writeText(asked, { temperature: 0.6 }))?.scenes;
+  if (!Array.isArray(shown) || !shown.length) throw new Error('L’IA n’a rien proposé : réessayez, ou gardez l’affichage actuel');
+  return normalizeScenes({ scenes: scenes.map((s, i) => ({ ...(shown[i] || s), voix: s.voix, audio: s.audio })) }, { edited: true });
 }
 
 /* ============================================================
@@ -138,49 +176,32 @@ export function estimateWords(text, durationSec) {
   });
 }
 
-/** Voix de chaque scène. `speak` : { audio, words } ; sans instants, les mots sont répartis à l'estime. */
-export async function generateTimedAudio({ scenes, slug, speak, audioDir }) {
-  fs.mkdirSync(audioDir, { recursive: true });
-  const out = [];
-  for (const scene of scenes) {
-    const { audio, words: timed } = await speak(scene.voix);
-    const filename = `${slug}_${scene.id}.${audioExtension(audio)}`;
-    fs.writeFileSync(path.join(audioDir, filename), audio);
-    const spoken = timed?.length ? Math.max(timed[timed.length - 1].end, audioSeconds(audio)) : 0;
-    const frames = spoken ? Math.ceil(spoken * FPS) + TAIL_FRAMES : audioToFrames(audio, FPS, TAIL_FRAMES);
-    const words = timed?.length ? timed : estimateWords(scene.voix, (frames - TAIL_FRAMES) / FPS);
-    out.push({ ...scene, filename, frames, words });
-  }
-  return out;
-}
-
 /* ============================================================
  * 3. Composition Remotion (TSX)
  * ============================================================ */
+
+/** Scènes prêtes à monter : durée en images, et instant de chaque mot pour les sous-titres. */
+export const timeScenes = (scenes) => scenes.map((s) => ({
+  ...s, frames: framesOf(s.audio.seconds, TAIL_FRAMES), words: s.audio.words || estimateWords(s.voix, s.audio.seconds),
+}));
 
 /** Durée totale : scènes moins les chevauchements des transitions. */
 export const studioDuration = (scenes) =>
   scenes.reduce((n, s) => n + s.frames, 0) - Math.max(0, scenes.length - 1) * TRANSITION_FRAMES;
 
-export function generateStudioTSX({ titre, scenes, slug, videosDir, options = {} }) {
+/** `look` : resolveLook(…) ; `layout` : studioLayout(…) (services/videoLook.js). */
+export function generateStudioTSX({ titre, scenes, slug, videosDir, look, layout }) {
   fs.mkdirSync(videosDir, { recursive: true });
   const componentName = toPascalCase(slug);
-  const format = FORMATS[options.format] ? options.format : 'landscape';
-  const { width, height } = FORMATS[format];
-  const totalFrames = studioDuration(scenes);
-  const data = scenes.map((s) => ({
+  const { width, height } = FORMATS[look.format];
+  const timed = timeScenes(scenes);
+  const totalFrames = studioDuration(timed);
+  const data = timed.map((s) => ({
     type: s.type, titre: s.titre, ecran: s.ecran, icone: s.icone, chiffre: s.chiffre, suffixe: s.suffixe,
-    decimals: s.decimals, libelle: s.libelle, etapes: s.etapes, frames: s.frames, file: s.filename,
+    decimals: s.decimals, libelle: s.libelle, etapes: s.etapes, frames: s.frames, file: s.audio.file,
     words: (s.words || []).map((w) => ({ t: w.text, s: Math.round(w.start * FPS), e: Math.max(Math.round(w.end * FPS), Math.round(w.start * FPS) + 1) })),
   }));
-  const config = {
-    captions: options.captions !== false,
-    mascot: options.mascot !== false,
-    transitions: TRANSITION_STYLES.includes(options.transitions) ? options.transitions : 'dynamique',
-    watermark: Boolean(options.watermark?.enabled),
-    watermarkCorner: options.watermark?.position || 'bottom-right',
-    accent: /^#[0-9a-fA-F]{6}$/.test(options.accent || '') ? options.accent : '#E8744F',
-  };
+  const config = { captions: look.captions, mascot: look.mascot, transitions: look.transitions, accent: look.accent, palette: PALETTES[look.palette], layout };
   const icons = [...new Set(Object.values(ICONS))];
 
   const tsx = `// Généré automatiquement par ClearDoc (moteur Studio 2027) — ne pas éditer à la main.
@@ -205,13 +226,18 @@ const SCENES = ${JSON.stringify(data)};
 const TITLE = ${JSON.stringify(String(titre || ''))};
 const CONFIG = ${JSON.stringify(config)};
 const T = ${TRANSITION_FRAMES};
+const L = CONFIG.layout;
 
-const C = { cream: '#FFF8EE', peach: '#FFD9BF', sage: '#B9CDB4', sky: '#BFD8EC', ink: '#2B3446', coral: CONFIG.accent, sand: '#EADBC6', forest: '#3F7A5C' };
+const C = { ...CONFIG.palette, ink: '#2B3446', coral: CONFIG.accent };
 const TINTS = [C.peach, C.sky, C.sage, C.sand];
 const DISPLAY = "'Fredoka', 'Nunito', sans-serif";
 const BODY = "'Nunito', sans-serif";
 const clamp = { extrapolateLeft: 'clamp' as const, extrapolateRight: 'clamp' as const };
 const fmt = (v: number, d: number) => v.toLocaleString('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d });
+
+${FIT_TSX}
+/** Largeur d'un élément, réduite si le texte agrandi ne laisse plus la place. */
+const fit = (w: number) => Math.min(w, L.room / L.text);
 
 /** Attendre les polices avant la première image. */
 const useFonts = () => {
@@ -286,19 +312,19 @@ const Captions: React.FC<{ words: { t: string; s: number; e: number }[] }> = ({ 
   if (!CONFIG.captions || !words.length) return null;
   const idx = words.findIndex((w) => frame >= w.s && frame < w.e);
   const current = idx >= 0 ? idx : words.findIndex((w) => w.s > frame) - 1;
-  const per = portrait ? 5 : 8;
+  const per = L.caption.words;
   const start = Math.max(0, Math.floor(Math.max(current, 0) / per) * per);
   const line = words.slice(start, start + per);
   if (frame > words[words.length - 1].e + 6) return null;
   return (
-    <div style={{ position: 'absolute', left: 0, right: 0, bottom: portrait ? 150 : 64, display: 'flex', justifyContent: 'center', padding: '0 60px' }}>
-      <div style={{ background: 'rgba(43,52,70,0.88)', borderRadius: 28, padding: portrait ? '20px 30px' : '16px 32px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0 14px', maxWidth: portrait ? 940 : 1500 }}>
+    <div style={{ position: 'absolute', left: 0, right: 0, [L.caption.top ? 'top' : 'bottom']: L.caption.edge, display: 'flex', justifyContent: 'center', padding: '0 60px' }}>
+      <div style={{ background: 'rgba(43,52,70,0.88)', borderRadius: 28, padding: portrait ? '20px 30px' : '16px 32px', display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: '0 14px', maxWidth: L.caption.width }}>
         {line.map((w, i) => {
           const k = start + i;
           const active = k === current;
           const past = k < current;
           const pop = active ? interpolate(frame - w.s, [0, 4], [1.12, 1], clamp) : 1;
-          return <span key={k} style={{ fontFamily: BODY, fontWeight: 700, fontSize: portrait ? 52 : 46, color: active ? C.peach : past ? '#fff' : 'rgba(255,255,255,0.55)', transform: \`scale(\${pop})\`, display: 'inline-block' }}>{w.t}</span>;
+          return <span key={k} style={{ fontFamily: BODY, fontWeight: 700, fontSize: (portrait ? 52 : 46) * L.caption.scale, color: active ? C.peach : past ? '#fff' : 'rgba(255,255,255,0.55)', transform: \`scale(\${pop})\`, display: 'inline-block' }}>{w.t}</span>;
         })}
       </div>
     </div>
@@ -310,7 +336,7 @@ const Kinetic: React.FC<{ text: string; size: number; color?: string; delay?: nu
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0 0.28em', fontFamily: DISPLAY, fontWeight: 600, fontSize: size, lineHeight: 1.08, color }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: ALIGN[L.h], gap: '0 0.28em', fontFamily: DISPLAY, fontWeight: 600, fontSize: size, lineHeight: 1.08, color }}>
       {text.split(/\\s+/).map((w, i) => {
         const p = spring({ frame: frame - delay - i * 4, fps, config: { damping: 14, stiffness: 140 } });
         return <span key={i} style={{ display: 'inline-block', opacity: p, transform: \`translateY(\${(1 - p) * 40}px)\` }}>{w}</span>;
@@ -332,7 +358,7 @@ const IconCard: React.FC<{ name: string; tint: string; size: number }> = ({ name
   const Icon = ICONS[name] || ICONS.info;
   const s = spring({ frame, fps, config: { damping: 10, stiffness: 110 } });
   return (
-    <div style={{ width: size, height: size, borderRadius: size * 0.28, background: tint, display: 'flex', alignItems: 'center', justifyContent: 'center', transform: \`scale(\${s}) rotate(\${(1 - s) * -12}deg)\` }}>
+    <div style={{ width: size, height: size, flexShrink: 0, borderRadius: size * 0.28, background: tint, display: 'flex', alignItems: 'center', justifyContent: 'center', transform: \`scale(\${s}) rotate(\${(1 - s) * -12}deg)\` }}>
       <Icon size={size * 0.48} color={C.ink} strokeWidth={1.8} />
     </div>
   );
@@ -351,14 +377,16 @@ const Frame: React.FC<{ scene: any; index: number; children: React.ReactNode }> 
   return (
     <AbsoluteFill>
       <Audio src={staticFile('audio/' + scene.file)} />
-      <AbsoluteFill style={{ padding: portrait ? '160px 80px 520px' : '110px 150px 200px', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'flex-start', gap: 36 }}>
-        <div style={{ fontFamily: BODY, fontWeight: 700, fontSize: portrait ? 34 : 30, color: C.coral, letterSpacing: 2, textTransform: 'uppercase' }}>
-          {index === 0 ? 'ClearDoc' : \`\${index} / \${SCENES.length - 1}\`}
-        </div>
-        {children}
+      <AbsoluteFill style={{ padding: \`\${L.top}px \${L.side}px \${L.bottom}px\`, display: 'flex', flexDirection: 'column', justifyContent: ALIGN[L.v], alignItems: ALIGN[L.h] }}>
+        <Fit scale={L.text} h={L.h} v={L.v} height={L.height} width={L.room} gap={36}>
+          <div style={{ fontFamily: BODY, fontWeight: 700, fontSize: portrait ? 34 : 30, color: C.coral, letterSpacing: 2, textTransform: 'uppercase' }}>
+            {index === 0 ? 'ClearDoc' : \`\${index} / \${SCENES.length - 1}\`}
+          </div>
+          {children}
+        </Fit>
       </AbsoluteFill>
       {CONFIG.mascot && (
-        <div style={portrait ? { position: 'absolute', left: '50%', bottom: 300, transform: 'translateX(-50%)' } : { position: 'absolute', right: 110, bottom: 150 }}>
+        <div style={portrait ? { position: 'absolute', left: '50%', bottom: L.mascot.bottom, transform: 'translateX(-50%)' } : { position: 'absolute', [L.mascot.left ? 'left' : 'right']: 110, bottom: L.mascot.bottom }}>
           <Cleary file={scene.file} mood={mood} size={portrait ? 230 : 250} />
         </div>
       )}
@@ -373,7 +401,7 @@ const Scene: React.FC<{ scene: any; index: number }> = ({ scene, index }) => {
   const portrait = usePortrait();
   const big = portrait ? 96 : 104;
   const tint = TINTS[index % TINTS.length];
-  const maxW = portrait ? 920 : 1180;
+  const maxW = fit(portrait ? 920 : 1180);
 
   if (scene.type === 'intro') {
     return (
@@ -392,7 +420,7 @@ const Scene: React.FC<{ scene: any; index: number }> = ({ scene, index }) => {
       <Frame scene={scene} index={index}>
         <Kinetic text={scene.titre} size={portrait ? 72 : 76} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 60, flexDirection: portrait ? 'column' : 'row' }}>
-          <svg width={R * 2} height={R * 2} viewBox={\`0 0 \${R * 2} \${R * 2}\`}>
+          <svg width={R * 2} height={R * 2} style={{ flexShrink: 0 }} viewBox={\`0 0 \${R * 2} \${R * 2}\`}>
             <circle cx={R} cy={R} r={R - 20} fill={tint} />
             <circle cx={R} cy={R} r={R - 20} fill="none" stroke={C.coral} strokeWidth={18} strokeLinecap="round" strokeDasharray={2 * Math.PI * (R - 20)} strokeDashoffset={2 * Math.PI * (R - 20) * (1 - ring)} transform={\`rotate(-90 \${R} \${R})\`} />
             <foreignObject x={0} y={0} width={R * 2} height={R * 2}>
@@ -411,11 +439,11 @@ const Scene: React.FC<{ scene: any; index: number }> = ({ scene, index }) => {
     const card = spring({ frame, fps, config: { damping: 16, stiffness: 100 } });
     const sweep = interpolate(frame - 22, [0, 20], [0, 1], { ...clamp, easing: Easing.inOut(Easing.cubic) });
     const rows = [['Salaire de base', '1 980,00'], [scene.libelle, null], ['Cotisations salariales', '− 452,18'], ['Net à payer', '1 587,82']];
-    const W = portrait ? 920 : 1040;
+    const W = fit(portrait ? 920 : 1040);
     return (
       <Frame scene={scene} index={index}>
         <Kinetic text={scene.titre} size={portrait ? 72 : 76} />
-        <div style={{ width: W, background: '#fff', borderRadius: 36, padding: '34px 44px', boxShadow: '0 30px 80px rgba(43,52,70,0.14)', transform: \`translateY(\${(1 - card) * 120}px) rotate(\${(1 - card) * -4 - 1}deg)\`, opacity: card }}>
+        <div style={{ width: W, textAlign: 'left', background: '#fff', borderRadius: 36, padding: '34px 44px', boxShadow: '0 30px 80px rgba(43,52,70,0.14)', transform: \`translateY(\${(1 - card) * 120}px) rotate(\${(1 - card) * -4 - 1}deg)\`, opacity: card }}>
           <div style={{ fontFamily: DISPLAY, fontWeight: 600, fontSize: 36, color: C.ink, marginBottom: 14 }}>Bulletin de salaire — exemple</div>
           {rows.map(([label, value], i) => {
             const hit = value === null;
@@ -438,7 +466,7 @@ const Scene: React.FC<{ scene: any; index: number }> = ({ scene, index }) => {
     return (
       <Frame scene={scene} index={index}>
         <Kinetic text={scene.titre} size={portrait ? 80 : 84} />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 22, maxWidth: maxW }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 22, maxWidth: maxW, textAlign: 'left' }}>
           {items.map((it: string, i: number) => {
             const p = spring({ frame: frame - 14 - i * span * 0.55, fps, config: { damping: 14, stiffness: 120 } });
             return (
@@ -457,9 +485,9 @@ const Scene: React.FC<{ scene: any; index: number }> = ({ scene, index }) => {
 
   return (
     <Frame scene={scene} index={index}>
-      <div style={{ display: 'flex', alignItems: portrait ? 'flex-start' : 'center', gap: 56, flexDirection: portrait ? 'column' : 'row' }}>
+      <div style={{ display: 'flex', alignItems: portrait ? ALIGN[L.h] : 'center', gap: 56, flexDirection: portrait ? 'column' : 'row' }}>
         <IconCard name={scene.icone} tint={tint} size={portrait ? 230 : 250} />
-        <div style={{ maxWidth: portrait ? 920 : 900 }}>
+        <div style={{ maxWidth: fit(portrait ? 920 : 900) }}>
           <Kinetic text={scene.titre} size={portrait ? 80 : 84} delay={6} />
           <div style={{ marginTop: 28, fontFamily: BODY, fontWeight: 700, fontSize: portrait ? 50 : 48, color: C.ink, opacity: interpolate(frame, [18, 34], [0, 0.9], clamp) }}>{scene.ecran}</div>
         </div>
@@ -475,12 +503,18 @@ const presentationFor = (i: number, width: number, height: number) => {
   return [slide({ direction: 'from-right' }), wipe({ direction: 'from-left' }), slide({ direction: 'from-bottom' })][i % 3];
 };
 
+/** Logo : devant tout, ou derrière les textes et les sous-titres. */
+const Logo: React.FC = () => L.logo && (
+  <Img src={staticFile('branding/watermark.png')} style={{ position: 'absolute', height: L.logo.height, opacity: 0.9, objectFit: 'contain', [L.logo.corner.startsWith('top') ? 'top' : 'bottom']: L.logo.margin, [L.logo.corner.endsWith('left') ? 'left' : 'right']: L.logo.margin }} />
+);
+
 export const ${componentName}: React.FC = () => {
   useFonts();
   const { width, height } = useVideoConfig();
   return (
     <AbsoluteFill style={{ background: C.cream }}>
       <Background />
+      {L.logo?.behind && <Logo />}
       <TransitionSeries>
         {SCENES.map((scene: any, i: number) => (
           <React.Fragment key={i}>
@@ -496,9 +530,7 @@ export const ${componentName}: React.FC = () => {
           </React.Fragment>
         ))}
       </TransitionSeries>
-      {CONFIG.watermark && (
-        <Img src={staticFile('branding/watermark.png')} style={{ position: 'absolute', height: 120, opacity: 0.9, objectFit: 'contain', ...(CONFIG.watermarkCorner.startsWith('top') ? { top: 48 } : { bottom: 48 }), ...(CONFIG.watermarkCorner.endsWith('left') ? { left: 48 } : { right: 48 }) }} />
-      )}
+      {L.logo && !L.logo.behind && <Logo />}
     </AbsoluteFill>
   );
 };

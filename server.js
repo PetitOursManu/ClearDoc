@@ -8,12 +8,13 @@ import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { fileURLToPath } from 'url';
 import cookieParser from 'cookie-parser';
-import { generateVideoForDocument } from './services/videoGenerator.js';
+import { createVideoMaker } from './services/videoMaker.js';
+import { createVideoProjects } from './services/videoProjects.js';
 import { createVideoEngine } from './services/videoEngine.js';
 import { createKosmyBoardRouter, migrateKosmyBoard } from './server/kosmyBoard.js';
 import { createKosmyBoardAdminRouter, createJtiStore } from './server/kosmyBoardAdmin.js';
 import { createKosmyBoardUsersRouter } from './server/kosmyBoardUsers.js';
-import { migrateAccounts, canGenerateVideos, isFullAdmin } from './server/accounts.js';
+import { migrateAccounts, isFullAdmin } from './server/accounts.js';
 import { createAdminActions, AdminActionError } from './server/adminActions.js';
 import { createAuth } from './server/auth.js';
 import { createUploaders, uploadsStaticOptions } from './server/uploads.js';
@@ -26,6 +27,7 @@ import { createBackupRouter } from './server/routes/backup.js';
 import { createAgentRouter } from './server/routes/agent.js';
 import { createVideoAi } from './server/videoAi.js';
 import { createVideoAiRouter } from './server/routes/videoAi.js';
+import { createVideosRouter, openSse } from './server/routes/videos.js';
 import { migrateInfoBlocks, createInfoBlocks } from './server/infoBlocks.js';
 import {
   securityHeaders, trustProxySetting, allowedCorsOrigins, migrateSanitizeDescriptions,
@@ -71,6 +73,8 @@ if (!fs.existsSync(BRANDING_DIR)) fs.mkdirSync(BRANDING_DIR, { recursive: true }
 const WATERMARK_PATH = path.join(BRANDING_DIR, 'watermark.png');
 // Remotion et son navigateur : avec les données, pour rester en place après un déploiement.
 const videoEngine = createVideoEngine({ dataDir: DATA_DIR, appDir: __dirname });
+// Texte, voix et apparence de chaque vidéo, pour pouvoir la modifier.
+const videoProjects = createVideoProjects(path.join(DATA_DIR, 'projets'));
 
 const db = new Database(DB_PATH);
 
@@ -237,6 +241,7 @@ const adminActions = createAdminActions({
   videosDir: VIDEOS_DIR,
   watermarkPath: WATERMARK_PATH,
   engineStatus: videoEngine.status,
+  videoProjects,
 });
 
 /** Erreur prévue (introuvable, saisie refusée, conflit) : son statut et son message ; sinon 500 générique. */
@@ -401,7 +406,7 @@ app.use(createAgentRouter({
 app.use(createBackupRouter({
   db,
   dataDir: DATA_DIR,
-  dirs: { uploads: UPLOADS_DIR, videos: VIDEOS_DIR, branding: BRANDING_DIR },
+  dirs: { uploads: UPLOADS_DIR, videos: VIDEOS_DIR, projets: videoProjects.dir, branding: BRANDING_DIR },
   requireFullAdmin,
   maxUploadMb: Number(process.env.IMPORT_MAX_MB) || 2048,
 }));
@@ -537,20 +542,8 @@ app.delete('/api/descriptions/:id', requireFullAdmin, (req, res) => {
 // ROUTES - VIDEO GENERATOR (admin, protégé)
 // ============================================
 
-// Un seul render Remotion à la fois (contrainte mémoire/CPU du conteneur).
-let renderInProgress = false;
-
-// Helpers SSE
-function openSse(res) {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders?.();
-}
-
-function sseWrite(res, payload) {
-  res.write(`data: ${JSON.stringify(payload)}\n\n`);
-}
+const videoAi = createVideoAi({ getSetting });
+const videoMaker = createVideoMaker({ dataDir: DATA_DIR, getSetting, ai: videoAi, videoEngine, projects: videoProjects });
 
 // --- Moteur vidéo : état, dernière version, installation ou mise à jour (SSE), retrait ---
 app.get('/api/admin/remotion/status', requireFullAdmin, (_req, res) => {
@@ -566,25 +559,22 @@ app.get('/api/admin/remotion/latest', requireFullAdmin, async (_req, res) => {
 });
 
 app.post('/api/admin/remotion/install', requireFullAdmin, async (_req, res) => {
-  openSse(res);
   // La page peut être fermée : l'installation continue, et son état se relit ensuite.
-  const write = (payload) => { if (!res.destroyed) sseWrite(res, payload); };
-  const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': ping\n\n'); }, 15000);
+  const sse = openSse(res);
   try {
-    if (renderInProgress) throw new Error('Une vidéo est en cours de création : réessayez quand elle est finie.');
-    await videoEngine.install((log) => write({ log }));
-    write({ done: true });
+    if (videoMaker.busy()) throw new Error('Une vidéo est en cours de création : réessayez quand elle est finie.');
+    await videoEngine.install((log) => sse.write({ log }));
+    sse.write({ done: true });
   } catch (e) {
-    write({ error: e.message });
+    sse.write({ error: e.message });
   } finally {
-    clearInterval(heartbeat);
-    res.end();
+    sse.close();
   }
 });
 
 app.post('/api/admin/remotion/uninstall', requireFullAdmin, async (_req, res) => {
   try {
-    if (renderInProgress) return res.status(409).json({ error: 'Une vidéo est en cours de création : réessayez quand elle est finie.' });
+    if (videoMaker.busy()) return res.status(409).json({ error: 'Une vidéo est en cours de création : réessayez quand elle est finie.' });
     if (videoEngine.status().installing) return res.status(409).json({ error: 'Une installation est en cours.' });
     await videoEngine.uninstall();
     res.json({ success: true });
@@ -594,7 +584,6 @@ app.post('/api/admin/remotion/uninstall', requireFullAdmin, async (_req, res) =>
 });
 
 // --- Services d'IA des vidéos (texte, voix) et texte à relire : server/routes/videoAi.js ---
-const videoAi = createVideoAi({ getSetting });
 app.use(createVideoAiRouter({ db, getSetting, setSetting, ai: videoAi, requireFullAdmin }));
 
 // --- Lecture des paramètres (clés masquées) ---
@@ -634,113 +623,8 @@ app.delete('/api/admin/video-watermark', requireFullAdmin, (_req, res) => {
   }
 });
 
-// --- Liste des documents possédant une vidéo ---
-app.get('/api/admin/videos', requireFullAdmin, (_req, res) => {
-  try {
-    res.json({ videos: adminActions.listVideos() });
-  } catch (e) {
-    sendActionError(res, e);
-  }
-});
-
-// --- Dernière vidéo générée mais non encore validée ---
-app.get('/api/admin/videos/pending', requireFullAdmin, (_req, res) => {
-  try {
-    res.json({ pending: adminActions.getPendingVideo(), rendering: renderInProgress });
-  } catch (e) {
-    sendActionError(res, e);
-  }
-});
-
-// --- Génération d'une vidéo (SSE) ---
-app.post('/api/admin/videos/generate/:documentId', requireFullAdmin, async (req, res) => {
-  openSse(res);
-  const send = (step, message, progress) => sseWrite(res, { step, message, progress });
-
-  // Restriction du compte (réglée depuis les utilisateurs de Kosmy Board).
-  if (!canGenerateVideos(req.account)) {
-    sseWrite(res, { error: "Votre compte n'est pas autorisé à générer des vidéos." });
-    return res.end();
-  }
-
-  if (renderInProgress) {
-    sseWrite(res, { error: 'Une vidéo est déjà en cours de création. Patientez quelques minutes.' });
-    return res.end();
-  }
-
-  // Heartbeat : garde la connexion SSE vivante pendant le render (sinon un reverse
-  // proxy ou le navigateur peut couper la connexion -> "Network Error").
-  const heartbeat = setInterval(() => {
-    try { res.write(': ping\n\n'); } catch { /* connexion fermée */ }
-  }, 15000);
-
-  renderInProgress = true;
-  try {
-    const doc = db.prepare('SELECT * FROM documents WHERE id = ?').get(req.params.documentId);
-    if (!doc) throw new Error('Document introuvable');
-
-    const { theme, accentColor, quality, bg, engine, format, captions, mascot, transitions, script } = req.body || {};
-    const { videoUrl } = await generateVideoForDocument({
-      doc,
-      getSetting,
-      ai: videoAi,
-      script: Array.isArray(script) ? script : undefined,
-      send,
-      videoEngine,
-      dataDir: DATA_DIR,
-      theme,
-      accentColor,
-      quality,
-      bg,
-      engine: ['studio', 'classique'].includes(engine) ? engine : undefined,
-      format: ['landscape', 'portrait'].includes(format) ? format : undefined,
-      captions: typeof captions === 'boolean' ? captions : undefined,
-      mascot: typeof mascot === 'boolean' ? mascot : undefined,
-      transitions: ['doux', 'dynamique', 'creatif'].includes(transitions) ? transitions : undefined,
-    });
-
-    // La vidéo n'est PAS publiée automatiquement : l'admin la valide depuis l'aperçu.
-    // On mémorise la dernière vidéo non validée pour pouvoir la revoir plus tard.
-    setSetting('VIDEO_PENDING', JSON.stringify({
-      documentId: doc.id, title: doc.title, videoUrl, createdAt: Date.now(),
-    }));
-    send('done', 'Vidéo générée — à valider', 100);
-    sseWrite(res, { done: true, videoUrl });
-  } catch (e) {
-    sseWrite(res, { error: e.message });
-  } finally {
-    clearInterval(heartbeat);
-    renderInProgress = false;
-    res.end();
-  }
-});
-
-// --- Validation/publication d'une vidéo sur la fiche ---
-app.post('/api/admin/videos/publish/:documentId', requireFullAdmin, (req, res) => {
-  try {
-    res.json(adminActions.publishVideo(req.params.documentId, (req.body || {}).videoUrl));
-  } catch (e) {
-    sendActionError(res, e);
-  }
-});
-
-// --- Rejet d'une vidéo générée mais non publiée ---
-app.post('/api/admin/videos/discard', requireFullAdmin, (req, res) => {
-  try {
-    res.json(adminActions.discardVideo((req.body || {}).videoUrl));
-  } catch (e) {
-    sendActionError(res, e);
-  }
-});
-
-// --- Suppression d'une vidéo ---
-app.delete('/api/admin/videos/:documentId', requireFullAdmin, (req, res) => {
-  try {
-    res.json(adminActions.deleteVideo(req.params.documentId));
-  } catch (e) {
-    sendActionError(res, e);
-  }
-});
+// --- Vidéos : création, modification, validation, suppression (server/routes/videos.js) ---
+app.use(createVideosRouter({ db, getSetting, actions: adminActions, maker: videoMaker, projects: videoProjects, requireFullAdmin, sendActionError }));
 
 // ============================================
 // FALLBACK SPA

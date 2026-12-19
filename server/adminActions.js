@@ -15,6 +15,8 @@ import { v4 as uuidv4 } from 'uuid';
 import { sanitizeRichHtml } from './security.js';
 import { imageKind, isUploadedImage, uploadName } from './uploads.js';
 import { cleanPeriod, isShown, ScheduleError } from './schedule.js';
+import { LOOK_SETTINGS } from '../services/videoLook.js';
+import { videoName } from '../services/videoProjects.js';
 
 export class AdminActionError extends Error {
   /**
@@ -34,9 +36,7 @@ export class AdminActionError extends Error {
 /** Réglages lisibles et modifiables depuis Admin > Génération vidéo. */
 export const SETTINGS_KEYS = [
   'AI_API_KEY', 'AI_API_BASE_URL', 'AI_MODEL', 'ELEVENLABS_API_KEY', 'ELEVENLABS_VOICE_ID',
-  'VIDEO_THEME', 'VIDEO_ACCENT_COLOR', 'VIDEO_WATERMARK_POSITION', 'VIDEO_WATERMARK_SIZE',
-  'VIDEO_QUALITY', 'VIDEO_BG_MODE', 'VIDEO_BG_COLOR1', 'VIDEO_BG_COLOR2', 'VIDEO_BG_ANGLE',
-  'VIDEO_ENGINE', 'VIDEO_FORMAT', 'VIDEO_CAPTIONS', 'VIDEO_MASCOT', 'VIDEO_TRANSITIONS',
+  ...LOOK_SETTINGS,
 ];
 
 /** Un réglage secret (clé d'API) : jamais renvoyé en clair. */
@@ -114,9 +114,10 @@ export function parseDocument(row) {
  * @param {string} o.videosDir
  * @param {string} o.watermarkPath
  * @param {() => object} [o.engineStatus]  état du moteur vidéo (services/videoEngine.js)
+ * @param {{ remove: (name: string) => void }} [o.videoProjects]  createVideoProjects(…)
  */
 export function createAdminActions(o) {
-  const { db, getSetting, setSetting, delSetting, uploadsDir, videosDir, watermarkPath, engineStatus } = o;
+  const { db, getSetting, setSetting, delSetting, uploadsDir, videosDir, watermarkPath, engineStatus, videoProjects } = o;
   const fail = (status, code, message, params) => { throw new AdminActionError(status, code, message, params); };
   const getDoc = (id) => db.prepare('SELECT * FROM documents WHERE id = ?').get(id);
 
@@ -793,6 +794,24 @@ export function createAdminActions(o) {
     return rows.map(r => ({ documentId: r.id, title: r.title, videoUrl: r.video_url }));
   }
 
+  const isPublished = (base) => Boolean(db.prepare('SELECT id FROM documents WHERE video_url = ?').get(`/data/videos/${base}`));
+
+  /** Supprime une vidéo que plus aucune explication n'utilise, avec son projet. */
+  function removeUnused(videoUrl) {
+    // Seulement un fichier de data/videos : une explication importée peut citer une vidéo d'ailleurs.
+    const name = !/[/\\]/.test(videoUrl || '/') || videoUrl.startsWith('/data/videos/') ? videoName(videoUrl) : null;
+    if (!name || isPublished(`${name}.mp4`)) return;
+    fs.rmSync(path.join(videosDir, `${name}.mp4`), { force: true });
+    videoProjects?.remove(name);
+  }
+
+  /** Vidéo prête, à valider. Elle remplace celle qui attendait, sauf si elle a été publiée. */
+  function setPendingVideo({ documentId, title, videoUrl }) {
+    const before = getPendingVideo();
+    setSetting('VIDEO_PENDING', JSON.stringify({ documentId, title, videoUrl, createdAt: Date.now() }));
+    if (before && before.videoUrl !== videoUrl) removeUnused(before.videoUrl);
+  }
+
   /**
    * Dernière vidéo générée mais pas encore validée, ou null.
    * Oublie celle dont le fichier a disparu ou qui a été publiée entre-temps.
@@ -807,12 +826,11 @@ export function createAdminActions(o) {
       delSetting('VIDEO_PENDING');
       return null;
     }
-    const published = db.prepare('SELECT id FROM documents WHERE video_url = ?').get(`/data/videos/${base}`);
-    if (published) { delSetting('VIDEO_PENDING'); return null; }
+    if (isPublished(base)) { delSetting('VIDEO_PENDING'); return null; }
     return { documentId: p.documentId, title: p.title, videoUrl: `/data/videos/${base}`, createdAt: p.createdAt || null };
   }
 
-  /** Publie une vidéo de data/videos sur la ligne de paie. */
+  /** Publie une vidéo de data/videos sur la ligne de paie ; celle qu'elle remplace est supprimée. */
   function publishVideo(documentId, videoUrl) {
     const doc = getDoc(documentId);
     if (!doc) fail(404, 'document_not_found', 'Document introuvable');
@@ -824,11 +842,9 @@ export function createAdminActions(o) {
 
     const safeUrl = `/data/videos/${base}`;
     db.prepare('UPDATE documents SET video_url = ? WHERE id = ?').run(safeUrl, doc.id);
-    // La vidéo en attente vient d'être publiée -> on l'oublie
-    const pendingRaw = getSetting('VIDEO_PENDING');
-    if (pendingRaw) {
-      try { if (JSON.parse(pendingRaw).documentId === doc.id) delSetting('VIDEO_PENDING'); } catch { /* ignore */ }
-    }
+    // La vidéo en attente vient d'être publiée : getPendingVideo l'oublie.
+    getPendingVideo();
+    removeUnused(doc.video_url);
     return { ok: true, videoUrl: safeUrl };
   }
 
@@ -837,15 +853,10 @@ export function createAdminActions(o) {
     if (!videoUrl || typeof videoUrl !== 'string') fail(400, 'video_url_required', 'videoUrl requis');
     const base = path.basename(videoUrl);
     // Ne pas supprimer un fichier encore référencé par un document publié
-    const used = db.prepare('SELECT id FROM documents WHERE video_url = ?').get(`/data/videos/${base}`);
-    if (used) fail(409, 'video_published', 'Vidéo publiée : utilisez la suppression depuis la liste.');
-    const filePath = path.join(videosDir, base);
-    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    // Si c'était la vidéo en attente, on l'oublie
-    const pendingRaw = getSetting('VIDEO_PENDING');
-    if (pendingRaw) {
-      try { if (path.basename(JSON.parse(pendingRaw).videoUrl || '') === base) delSetting('VIDEO_PENDING'); } catch { /* ignore */ }
-    }
+    if (isPublished(base)) fail(409, 'video_published', 'Vidéo publiée : utilisez la suppression depuis la liste.');
+    removeUnused(base);
+    // Si c'était la vidéo en attente, son fichier a disparu : getPendingVideo l'oublie.
+    getPendingVideo();
     return { ok: true };
   }
 
@@ -853,11 +864,8 @@ export function createAdminActions(o) {
   function deleteVideo(documentId) {
     const doc = getDoc(documentId);
     if (!doc) fail(404, 'document_not_found', 'Document introuvable');
-    if (doc.video_url) {
-      const filePath = path.join(videosDir, path.basename(doc.video_url));
-      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    }
     db.prepare('UPDATE documents SET video_url = NULL WHERE id = ?').run(doc.id);
+    removeUnused(doc.video_url);
     return { ok: true, id: doc.id };
   }
 
@@ -871,6 +879,6 @@ export function createAdminActions(o) {
     payslipExport, matchPayslipBlocks, importModel,
     readMaskedSettings, saveSettings,
     remotionStatus, watermarkStatus, deleteWatermark,
-    listVideos, getPendingVideo, publishVideo, discardVideo, deleteVideo,
+    listVideos, setPendingVideo, getPendingVideo, publishVideo, discardVideo, deleteVideo,
   };
 }

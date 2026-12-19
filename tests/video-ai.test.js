@@ -13,9 +13,10 @@ import Database from 'better-sqlite3';
 import { createVideoAi, describeVideoAi, saveVideoAi, VideoAiError } from '../server/videoAi.js';
 import { createVideoAiRouter } from '../server/routes/videoAi.js';
 import { FAL_MODELS, falWords } from '../server/falVoice.js';
-import { audioSeconds } from '../services/audioDuration.js';
-import { audioExtension, generateAudio, normalizeClassicScenes, parseModelJson, writeVideoScript } from '../services/videoGenerator.js';
-import { generateTimedAudio, FPS } from '../services/videoStudio.js';
+import { audioExtension, audioSeconds } from '../services/audioDuration.js';
+import { framesOf, normalizeClassicScenes, parseModelJson, writeVideoScript } from '../services/videoGenerator.js';
+import { timeScenes, FPS } from '../services/videoStudio.js';
+import { recordVoices } from '../services/videoProjects.js';
 
 /** Son MP3 factice : `frames` trames à 64 kbps, 24 kHz (MPEG 2), comme en renvoient certains services. */
 function mp3(frames) {
@@ -145,11 +146,11 @@ describe('appels', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cleardoc-voix-'));
     assert.equal(audioSeconds(mp3(125)).toFixed(3), '3.000');
     assert.equal(audioSeconds(wav(2)), 2);
-    const [studio] = await generateTimedAudio({ scenes, slug: 'v', audioDir: dir, speak: async () => ({ audio: mp3(125), words: null }) });
+    const [studio] = timeScenes(await recordVoices({ scenes, name: 'v', dir, speak: async () => ({ audio: mp3(125), words: null }) }));
     assert.equal(studio.frames, 3 * FPS + 24);
     assert.equal(studio.words.at(-1).end.toFixed(2), '3.00');
-    const [classic] = await generateAudio({ scenes, slug: 'c', audioDir: dir, speak: async () => ({ audio: wav(2), words: null }) });
-    assert.deepEqual([classic.filename, classic.frames], ['c_scene1.wav', 2 * 30 + 30]);
+    const [classic] = await recordVoices({ scenes, name: 'c', dir, speak: async () => ({ audio: wav(2), words: null }) });
+    assert.deepEqual([classic.audio.file, framesOf(classic.audio.seconds)], ['c_1.wav', 2 * 30 + 30]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -283,7 +284,7 @@ describe('texte de la vidéo', () => {
   test('écrit depuis l’explication, sans ses balises', async () => {
     let asked = '';
     const ai = { writeText: async (p) => { asked = p; return '{"scenes":[{"type":"intro","titre":"A","voix":"Bonjour."}]}'; } };
-    const out = await writeVideoScript({ doc: { title: 'Net à payer', description: '<p>La <b>somme</b> reçue</p>' }, getSetting: () => null, ai });
+    const out = await writeVideoScript({ doc: { title: 'Net à payer', description: '<p>La <b>somme</b> reçue</p>' }, ai });
     assert.equal(out[0].voix, 'Bonjour.');
     assert.match(asked, /La somme reçue|La\s+somme\s+reçue/);
     assert.doesNotMatch(asked, /<b>/);

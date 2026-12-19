@@ -5,6 +5,7 @@
  * Archive .zip :
  *   files/uploads/…        images et PDF envoyés
  *   files/videos/…         vidéos publiées
+ *   files/projets/…        texte et voix de chaque vidéo, pour pouvoir la modifier
  *   files/branding/…       filigrane des vidéos
  *   cleardoc-export.json   format, version, date, options, les lignes de chaque table, et
  *                          la taille et l'empreinte (SHA-256) de chaque fichier
@@ -29,6 +30,7 @@ import yazl from 'yazl';
 import yauzl from 'yauzl';
 import { sanitizeRichHtml } from './security.js';
 import { cleanContent, cleanStyle, BLOCK_TYPES } from './infoBlocks.js';
+import { PROJECT_FILE } from '../services/videoProjects.js';
 
 export const EXPORT_FORMAT = 'cleardoc-export';
 export const EXPORT_VERSION = 1;
@@ -45,6 +47,7 @@ const ACCOUNT_TABLES = ['admin_users', 'admin_structures'];
 const FILE_DIRS = {
   uploads: /\.(jpe?g|png|gif|webp|pdf)$/i,
   videos: /\.mp4$/i,
+  projets: PROJECT_FILE,
   branding: /^watermark\.png$/i,
 };
 
@@ -177,8 +180,8 @@ const MAX_MANIFEST_BYTES = 256 * 1024 * 1024;
 
 /** Nom de fichier sûr d'une entrée « files/<dossier>/<nom> », ou null. */
 export function safeEntry(name) {
-  const m = /^files\/(uploads|videos|branding)\/([^/\\]+)$/.exec(name);
-  if (!m) return null;
+  const m = /^files\/([a-z]+)\/([^/\\]+)$/.exec(name);
+  if (!m || !Object.hasOwn(FILE_DIRS, m[1])) return null;
   const [, dir, file] = m;
   if (file === '.' || file === '..' || file.includes('\0') || !FILE_DIRS[dir].test(file)) return null;
   return { dir, file };

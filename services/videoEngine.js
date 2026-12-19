@@ -11,7 +11,9 @@ import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
 import { prepareWorkspace, renderVideo, updateRoot } from './videoGenerator.js';
-import { generateStudioTSX, generateTimedAudio, normalizeScenes, STUDIO_PACKAGES } from './videoStudio.js';
+import { FORMATS, generateStudioTSX, normalizeScenes, STUDIO_PACKAGES } from './videoStudio.js';
+import { resolveLook, studioLayout } from './videoLook.js';
+import { recordVoices } from './videoProjects.js';
 
 /** Remotion 5 changera sa licence et son fonctionnement : ClearDoc reste sur la version qu'il connaît. */
 export const REMOTION_MAJOR = 4;
@@ -64,8 +66,9 @@ async function renderSample(engineDir) {
     { type: 'intro', titre: 'Essai du moteur', voix: 'Essai du moteur.' },
     { type: 'resume', titre: 'Terminé', voix: 'Le moteur fonctionne.' },
   ] });
-  const timed = await generateTimedAudio({ scenes, slug: 'essai', speak: async () => ({ audio: silence(0.5), words: null }), audioDir: work.audioDir });
-  const { componentName } = generateStudioTSX({ titre: 'Essai', scenes: timed, slug: 'essai', videosDir: work.videosCodeDir, options: {} });
+  const voiced = await recordVoices({ scenes, name: 'essai', dir: work.audioDir, speak: async () => ({ audio: silence(0.5), words: null }) });
+  const look = resolveLook({});
+  const { componentName } = generateStudioTSX({ titre: 'Essai', scenes: voiced, slug: 'essai', videosDir: work.videosCodeDir, look, layout: studioLayout(look, FORMATS.landscape) });
   updateRoot({ videosDir: work.videosCodeDir, rootPath: work.rootPath });
   await renderVideo({
     componentName, engineDir, publicDir: work.publicDir, output: path.join(work.root, 'essai.mp4'),
