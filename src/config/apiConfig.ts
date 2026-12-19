@@ -453,6 +453,8 @@ export interface Structure {
   description: string;
   color: string | null;
   logoUrl: string | null;
+  /** Photo ou illustration de la structure, montrée sur tout le site quand elle est choisie. */
+  imageUrl: string | null;
   visibility: 'public' | 'code';
   sortOrder: number;
   /** Structure protégée que ce visiteur n'a pas encore ouverte. */
@@ -462,7 +464,7 @@ export interface Structure {
   content?: { documents: number; models: number; pdfs: number };
 }
 
-export type StructureFields = Partial<Pick<Structure, 'name' | 'description' | 'color' | 'logoUrl' | 'visibility' | 'accessCode' | 'sortOrder'>>;
+export type StructureFields = Partial<Pick<Structure, 'name' | 'description' | 'color' | 'logoUrl' | 'imageUrl' | 'visibility' | 'accessCode' | 'sortOrder'>>;
 
 /** Structures que gère le compte connecté (toutes pour un compte admin), avec leur code. */
 export async function getAdminCompanies(): Promise<{ companies: Structure[] }> {
@@ -738,6 +740,10 @@ export interface SiteSettings {
   footerText: string;
   siteSubtitle: string;
   defaultLanguage: 'fr' | 'en';
+  /** Image de la page d'accueil (/uploads/…) ; vide : l'exemple de fiche de paie. */
+  homeImage: string;
+  homeImageAlt: string;
+  showHomeMascot: boolean;
   /** Année réellement affichée (« auto » résolu). */
   footerYearShown: string;
 }

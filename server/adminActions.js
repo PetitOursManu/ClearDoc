@@ -65,6 +65,7 @@ export function parseCompany(row, { withCode = false } = {}) {
     description: row.description || '',
     color: row.color || null,
     logoUrl: row.logo_path || null,
+    imageUrl: isUploadedImage(row.image_path) ? row.image_path : null,
     visibility: row.visibility === 'code' && row.access_code ? 'code' : 'public',
     sortOrder: row.sort_order || 0,
     created_at: row.created_at,
@@ -168,7 +169,7 @@ export function createAdminActions(o) {
       ['descriptions', 'instr(description, @url) > 0'],
       ['payslip_models', 'image_path = @url'],
       ['payslip_settings', 'value = @url'],
-      ['companies', 'logo_path = @url'],
+      ['companies', 'logo_path = @url OR image_path = @url'],
       ['pdf_files', 'filename = @url'],
       ['info_blocks', 'instr(content, @url) > 0'],
       ['settings', 'instr(value, @url) > 0'],
@@ -316,7 +317,7 @@ export function createAdminActions(o) {
 
   /**
    * Présentation et accès d'une structure. Champs : name, description, color (#rrggbb),
-   * logoUrl (/uploads/…), visibility ('public' | 'code'), accessCode, sortOrder.
+   * logoUrl et imageUrl (/uploads/…), visibility ('public' | 'code'), accessCode, sortOrder.
    * Un nouveau code d'accès referme l'accès des visiteurs qui avaient l'ancien.
    */
   function updateCompany(id, fields = {}) {
@@ -334,6 +335,10 @@ export function createAdminActions(o) {
     if (fields.logoUrl !== undefined) {
       if (fields.logoUrl && !uploadPath(fields.logoUrl)) fail(400, 'company_logo_invalid', 'Logo invalide');
       next.logo_path = fields.logoUrl || null;
+    }
+    if (fields.imageUrl !== undefined) {
+      if (fields.imageUrl && !isUploadedImage(fields.imageUrl)) fail(400, 'company_image_invalid', 'Image invalide : envoyez une image JPG, PNG, GIF ou WebP');
+      next.image_path = fields.imageUrl || null;
     }
     if (fields.sortOrder !== undefined) next.sort_order = Number.isFinite(+fields.sortOrder) ? Math.trunc(+fields.sortOrder) : 0;
     if (fields.accessCode !== undefined) {
@@ -353,9 +358,9 @@ export function createAdminActions(o) {
     if (next.visibility === 'code' && !next.access_code) {
       fail(400, 'company_code_required', 'Choisissez un code d\'accès pour protéger cette structure');
     }
-    db.prepare(`UPDATE companies SET name = ?, description = ?, color = ?, logo_path = ?, visibility = ?,
+    db.prepare(`UPDATE companies SET name = ?, description = ?, color = ?, logo_path = ?, image_path = ?, visibility = ?,
                 access_code = ?, access_version = ?, sort_order = ? WHERE id = ?`)
-      .run(next.name, next.description || '', next.color, next.logo_path, next.visibility,
+      .run(next.name, next.description || '', next.color, next.logo_path, next.image_path, next.visibility,
         next.access_code, next.access_version || 0, next.sort_order || 0, id);
     return companyRow(id);
   }

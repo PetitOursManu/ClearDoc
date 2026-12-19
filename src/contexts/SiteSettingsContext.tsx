@@ -15,6 +15,9 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   footerText: 'ClearDoc. Tous droits réservés.',
   siteSubtitle: 'Comprendre ma fiche de paie',
   defaultLanguage: 'fr',
+  homeImage: '',
+  homeImageAlt: '',
+  showHomeMascot: true,
   footerYearShown: String(new Date().getFullYear()),
 };
 

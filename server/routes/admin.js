@@ -7,6 +7,7 @@
  */
 import express from 'express';
 import { adminScope } from '../structures.js';
+import { isUploadedImage } from '../uploads.js';
 
 const SITE_KEY = 'SITE_SETTINGS';
 const YEAR = /^\d{4}(\s*[-–]\s*\d{4})?$/;
@@ -26,6 +27,12 @@ export const SITE_FIELDS = {
   footerText: { default: 'ClearDoc. Tous droits réservés.', type: 'text', max: 200 },
   siteSubtitle: { default: 'Comprendre ma fiche de paie', type: 'text', max: 120 },
   defaultLanguage: { default: 'fr', type: 'enum', values: ['fr', 'en'] },
+  /** Image de la page d'accueil ; vide : l'exemple de fiche de paie dessiné par ClearDoc. */
+  homeImage: { default: '', type: 'image' },
+  /** Description de cette image pour les lecteurs d'écran ; vide : image décorative. */
+  homeImageAlt: { default: '', type: 'text', max: 200 },
+  /** Cleary posée sur l'image d'accueil. */
+  showHomeMascot: { default: true, type: 'boolean' },
 };
 
 export class SiteSettingsError extends Error {}
@@ -51,6 +58,10 @@ function cleanValue(name, field, v) {
     }
     case 'text':
       return String(v ?? '').slice(0, field.max || 200);
+    case 'image':
+      if (!v) return '';
+      if (!isUploadedImage(v)) throw new SiteSettingsError('Image invalide : envoyez une image JPG, PNG, GIF ou WebP');
+      return v;
     case 'enum':
       if (!field.values.includes(v)) throw new SiteSettingsError(`« ${name} » : valeur inconnue`);
       return v;
@@ -69,6 +80,8 @@ export function readSiteSettings(db) {
   const out = {};
   for (const [name, field] of Object.entries(SITE_FIELDS)) {
     out[name] = stored[name] !== undefined ? stored[name] : field.default;
+    // Réglages importés d'une archive : jamais une image d'ailleurs.
+    if (field.type === 'image' && !isUploadedImage(out[name])) out[name] = '';
   }
   return out;
 }

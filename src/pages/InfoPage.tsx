@@ -57,14 +57,17 @@ export function InfoPage() {
         <header className="rounded-3xl p-6 sm:p-10 text-ink flex flex-col sm:flex-row sm:items-center gap-5" style={{ backgroundColor: tint }}>
           {selected?.logoUrl
             ? <img src={selected.logoUrl} alt="" className="h-20 w-20 rounded-3xl bg-white object-contain p-2 shrink-0" />
-            : selected
-              ? <span className="h-20 w-20 rounded-3xl bg-white grid place-items-center shrink-0"><Building2 className="h-10 w-10" aria-hidden="true" /></span>
-              : <ClearDocLogo className="h-20 w-20 rounded-3xl" />}
+            : !selected
+              ? <ClearDocLogo className="h-20 w-20 rounded-3xl" />
+              : !selected.imageUrl && <span className="h-20 w-20 rounded-3xl bg-white grid place-items-center shrink-0"><Building2 className="h-10 w-10" aria-hidden="true" /></span>}
           <div className="min-w-0">
             <p className="text-sm font-semibold uppercase tracking-wide opacity-80">Informations et documents</p>
             <h1 className="font-display text-3xl xs:text-4xl sm:text-5xl font-semibold leading-tight">{selected?.name ?? 'Pour tout le groupe'}</h1>
             {selected?.description && <p className="mt-2 text-lg max-w-2xl">{selected.description}</p>}
           </div>
+          {selected?.imageUrl && (
+            <img src={selected.imageUrl} alt="" className="order-first sm:order-none sm:ml-auto w-full sm:w-64 lg:w-80 h-44 sm:h-48 shrink-0 rounded-3xl object-cover" />
+          )}
         </header>
 
         {!selected && !structuresLoading && structures.length > 0 && (

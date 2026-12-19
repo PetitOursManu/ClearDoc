@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { UnlockDialog } from '@/components/StructurePicker';
 import { SiteLayout } from '@/components/site/SiteLayout';
 import { Cleary } from '@/components/Cleary';
+import { StructureBanner } from '@/components/site/StructureImage';
 import { useLanguage } from '@/contexts/LanguageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
@@ -201,6 +202,7 @@ function App() {
       {dataBanner}
       <div className="px-4 sm:px-6 py-8 sm:py-12">
         <div className="mb-10 space-y-6">
+          <StructureBanner />
           <div className="space-y-3">
             <h1 className="font-display text-3xl xs:text-4xl sm:text-5xl font-semibold">{t('search.title')}</h1>
             <p className="text-lg text-muted-foreground max-w-2xl">{t('search.description')}</p>

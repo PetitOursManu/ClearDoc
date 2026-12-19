@@ -14,6 +14,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { ImageField } from '@/components/admin/ImageField';
 import { useAuth } from '@/contexts/AuthContext';
 import { useStructure } from '@/contexts/StructureContext';
 import {
@@ -48,6 +49,7 @@ function StructureDialog({ structure, onClose, onSaved }: {
   const [color, setColor] = useState('#3b82f6');
   const [hasColor, setHasColor] = useState(false);
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [protectedOn, setProtectedOn] = useState(false);
   const [code, setCode] = useState('');
   const [sortOrder, setSortOrder] = useState(0);
@@ -62,6 +64,7 @@ function StructureDialog({ structure, onClose, onSaved }: {
     setHasColor(Boolean(structure.color));
     setColor(structure.color || '#3b82f6');
     setLogoUrl(structure.logoUrl);
+    setImageUrl(structure.imageUrl);
     setProtectedOn(structure.visibility === 'code');
     setCode(structure.accessCode || '');
     setSortOrder(structure.sortOrder || 0);
@@ -92,6 +95,7 @@ function StructureDialog({ structure, onClose, onSaved }: {
         description,
         color: hasColor ? color : null,
         logoUrl,
+        imageUrl,
         accessCode: protectedOn ? code.trim() : '',
         visibility: protectedOn ? 'code' : 'public',
         ...(isFullAdmin ? { sortOrder } : {}),
@@ -122,6 +126,13 @@ function StructureDialog({ structure, onClose, onSaved }: {
             <Label htmlFor="st-desc">Présentation courte (facultatif)</Label>
             <Textarea id="st-desc" value={description} onChange={e => setDescription(e.target.value)} maxLength={500} rows={2} />
           </div>
+          <ImageField
+            id="st-image"
+            label="Image de la structure"
+            help="Une photo ou une illustration : elle apparaît sur tout ClearDoc quand la structure est choisie, et sur sa carte de choix (même avant le code d’accès)."
+            value={imageUrl}
+            onChange={setImageUrl}
+          />
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2">
               <Switch id="st-has-color" checked={hasColor} onCheckedChange={setHasColor} />

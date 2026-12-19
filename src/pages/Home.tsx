@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowRight, BookOpen, Eye, Search, ShieldCheck } from 'lucide-react';
 import { SiteLayout, StructureCards } from '@/components/site/SiteLayout';
@@ -24,6 +24,40 @@ const EXAMPLE_LINES: [string, string, string][] = [
   ['Cotisations salariales', '− 452,18 €', '#FFD9BF'],
   ['Net à payer', '1 587,82 €', '#EADBC6'],
 ];
+
+/** À droite du titre : l'image choisie dans l'admin, sinon un exemple de bulletin de salaire. */
+function HomePicture() {
+  const { settings, loaded } = useSiteSettings();
+  const [broken, setBroken] = useState<string | null>(null);
+  const custom = settings.homeImage && settings.homeImage !== broken ? settings.homeImage : '';
+  const mascot = settings.showHomeMascot && <Cleary className="h-24 w-20 absolute bottom-2 right-6 cd-loop-float" mood="happy" />;
+
+  if (custom) {
+    return (
+      <div className="cd-anim cd-in cd-zoom-in relative rounded-3xl overflow-hidden" style={{ animationDelay: '150ms' }}>
+        <img src={custom} alt={settings.homeImageAlt} onError={() => setBroken(custom)} className="block w-full h-auto max-h-[32rem] object-cover" />
+        <span aria-hidden="true">{mascot}</span>
+      </div>
+    );
+  }
+  // Tant que les réglages ne sont pas lus : la place est gardée, sans montrer l'exemple.
+  return (
+    <div className={loaded ? 'cd-anim cd-in cd-zoom-in' : 'invisible'} style={{ animationDelay: '150ms' }} aria-hidden="true">
+      <div className={`rounded-3xl bg-peach p-6 sm:p-10 relative overflow-hidden ${settings.showHomeMascot ? 'pb-24 sm:pb-28' : ''}`}>
+        <div className="rounded-3xl bg-white p-5 sm:p-6 text-ink -rotate-2">
+          <p className="font-display text-lg font-semibold mb-3">Bulletin de salaire — exemple</p>
+          {EXAMPLE_LINES.map(([label, value, tint]) => (
+            <div key={label} className="flex items-center justify-between gap-3 py-2.5 border-b-2 border-dashed border-sand last:border-0 text-sm sm:text-base">
+              <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: tint }} />{label}</span>
+              <span className="font-bold tabular-nums whitespace-nowrap">{value}</span>
+            </div>
+          ))}
+        </div>
+        {mascot}
+      </div>
+    </div>
+  );
+}
 
 /** Ancres de cette page : toute autre ancre est un ancien lien vers une explication. */
 const PAGE_ANCHORS = new Set(['accueil', 'structures', 'actions', 'cleary', 'contenu']);
@@ -77,20 +111,7 @@ export function Home() {
             </Link>
           </div>
         </div>
-        <div className="cd-anim cd-in cd-zoom-in" style={{ animationDelay: '150ms' }} aria-hidden="true">
-          <div className="rounded-3xl bg-peach p-6 sm:p-10 pb-24 sm:pb-28 relative overflow-hidden">
-            <div className="rounded-3xl bg-white p-5 sm:p-6 text-ink -rotate-2">
-              <p className="font-display text-lg font-semibold mb-3">Bulletin de salaire — exemple</p>
-              {EXAMPLE_LINES.map(([label, value, tint]) => (
-                <div key={label} className="flex items-center justify-between gap-3 py-2.5 border-b-2 border-dashed border-sand last:border-0 text-sm sm:text-base">
-                  <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: tint }} />{label}</span>
-                  <span className="font-bold tabular-nums whitespace-nowrap">{value}</span>
-                </div>
-              ))}
-            </div>
-            <Cleary className="h-24 w-20 absolute bottom-2 right-6 cd-loop-float" mood="happy" />
-          </div>
-        </div>
+        <HomePicture />
       </section>
 
       {structures.length > 0 && (
