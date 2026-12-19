@@ -180,6 +180,19 @@ describe('créer et modifier', () => {
     assert.equal((await get('pending')).pending.videoUrl, next.videoUrl);
   });
 
+  test('dès la création : apparence et ordre choisis, sans voix fournie par le navigateur', async () => {
+    settings.set('VIDEO_TEXT_SIZE', 'petit');
+    const script = [{ ...SCRIPT[1], audio: { file: '../../cleardoc.db', seconds: 1 } }, SCRIPT[0], SCRIPT[2]];
+    const made = await run('generate/d1', { look: { textV: 'bas', captionPosition: 'haut', palette: 'lavande' }, script });
+    assert.ok(made.done, JSON.stringify(made));
+    assert.deepEqual(spoken, [SCRIPT[1].voix, SCRIPT[0].voix, SCRIPT[2].voix]);
+    assert.match(codeOf(0), /"text":0\.85,"h":"gauche","v":"bas"/, 'choix de cette vidéo, et réglages habituels pour le reste');
+    assert.match(codeOf(0), /#FAF6FE/);
+    const { project } = await get(`project?video=${encodeURIComponent(made.videoUrl)}`);
+    assert.deepEqual(project.scenes.map((s) => s.type), ['chiffre', 'intro', 'resume']);
+    assert.equal(settings.get('VIDEO_PALETTE'), undefined, 'les réglages habituels ne changent pas');
+  });
+
   test('texte de voix corrigé : seule cette voix est refaite ; une section peut être retirée', async () => {
     const first = await run('generate/d1', { script: SCRIPT });
     const { project } = await get(`project?video=${encodeURIComponent(first.videoUrl)}`);

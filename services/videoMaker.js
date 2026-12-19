@@ -83,7 +83,8 @@ export function createVideoMaker({ dataDir, getSetting, ai, videoEngine, project
     const look = resolveLook(asked, getSetting);
     let scenes;
     if (script) {
-      scenes = normalizer(look)({ scenes: script });
+      // Ordre et types choisis par l'admin. Une voix nommée par le navigateur est ignorée : elles sont toutes à lire.
+      scenes = normalizer(look)({ scenes: script.map((s) => ({ ...s, audio: null })) }, { edited: true });
       if (!scenes.length) throw new Error('Le texte relu est vide');
     } else scenes = await write({ doc, look, send });
     send('ai', `${scenes.length} scènes prêtes`, 35);

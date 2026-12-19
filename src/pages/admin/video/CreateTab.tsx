@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CheckCircle2, Circle, Clapperboard, Download, FileText, PenLine, Search, SlidersHorizontal, Sparkles, Trash2, Video, XCircle } from 'lucide-react';
+import { CheckCircle2, Circle, Clapperboard, Download, FileText, Palette, PenLine, Search, SlidersHorizontal, Sparkles, Video, XCircle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Progress } from '@/components/ui/progress';
 import { DialogError } from '@/components/DialogError';
 import {
-  API_CONFIG, discardVideo, GeneratedVideo, getPendingVideo, PendingVideo, publishVideo, streamSSE, VideoScene, writeVideoScript,
+  API_CONFIG, discardVideo, GeneratedVideo, getPendingVideo, PendingVideo, publishVideo, saveAdminSettings, streamSSE, VideoScene, writeVideoScript,
 } from '@/config/apiConfig';
 import { PayslipItem } from '@/types/payslip';
-import { SCENE_LABELS, VideoJob, VideoLook } from './look';
-import { Section, Spinner } from './parts';
-import { SceneFields } from './SceneFields';
+import { lookToSettings, VideoJob, VideoLook } from './look';
+import { LookEditor } from './LookEditor';
+import { Saved, Section, Spinner } from './parts';
+import { SceneList } from './SceneList';
 
 const STAGES = [
   { step: 'ai', label: 'Texte' },
@@ -22,35 +23,29 @@ const STAGES = [
 /** Vitesse moyenne de lecture d'une voix-off en français (mots par seconde). */
 const WORDS_PER_SECOND = 2.6;
 
-function SceneEditor({ scene, index, onChange, onRemove }: { scene: VideoScene; index: number; onChange: (s: VideoScene) => void; onRemove?: () => void }) {
-  return (
-    <li className="rounded-2xl border border-border p-4 space-y-3">
-      <div className="flex items-center gap-2">
-        <span className="h-7 w-7 rounded-full bg-muted grid place-items-center text-sm font-bold">{index + 1}</span>
-        {scene.type && <Badge variant="secondary">{SCENE_LABELS[scene.type] ?? scene.type}</Badge>}
-        {onRemove && <Button type="button" variant="ghost" size="icon" className="ml-auto h-9 w-9" onClick={onRemove} aria-label={`Retirer la scène ${index + 1}`}><Trash2 className="h-4 w-4" /></Button>}
-      </div>
-      <SceneFields scene={scene} id={`scene-${index}`} onChange={onChange} />
-    </li>
-  );
-}
-
-/** Création d'une vidéo : choisir l'explication, relire le texte, créer, valider. */
-export function CreateTab({ documents, withVideo, look, blocked, selectedId, job, onSelect, onPublished, onEdit }: {
+/** Création d'une vidéo : choisir l'explication, relire le texte, choisir l'apparence, créer, valider. */
+export function CreateTab({ documents, withVideo, look: usual, watermarkUrl, blocked, selectedId, job, onSelect, onUsualLook, onPublished, onEdit }: {
   documents: PayslipItem[];
   withVideo: Set<string>;
+  /** Apparence habituelle (onglet « Apparence »), modifiable ici pour cette vidéo. */
   look: VideoLook;
+  watermarkUrl: string | null;
   /** Ce qui manque pour créer une vidéo, ou null. */
   blocked: { text: boolean; video: string | null };
   selectedId: string | null;
   /** Vidéo modifiée à fabriquer, demandée depuis la fenêtre « Modifier ». */
   job: VideoJob | null;
   onSelect: (id: string | null) => void;
+  onUsualLook: (look: VideoLook) => void;
   onPublished: () => void;
   onEdit: (video: GeneratedVideo) => void;
 }) {
   const [query, setQuery] = useState('');
   const [scenes, setScenes] = useState<VideoScene[] | null>(null);
+  /** Choix d'apparence faits pour cette vidéo seulement. */
+  const [own, setOwn] = useState<Partial<VideoLook>>({});
+  const [savingLook, setSavingLook] = useState(false);
+  const [savedLook, setSavedLook] = useState(false);
   const [writing, setWriting] = useState(false);
   const [running, setRunning] = useState(false);
   const [stage, setStage] = useState('');
@@ -65,6 +60,8 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, job
   const lastJob = useRef(0);
 
   const doc = documents.find(d => d.id === selectedId) ?? null;
+  const look: VideoLook = { ...usual, ...own };
+  const changed = (Object.keys(own) as (keyof VideoLook)[]).some(k => look[k] !== usual[k]);
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
     return documents.filter(d => !q || d.title.toLowerCase().includes(q) || d.keywords?.some(k => k.toLowerCase().includes(q)));
@@ -90,8 +87,8 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, job
     return () => { stopped = true; clearTimeout(timer); };
   }, []);
 
-  // Un autre choix (explication ou style de vidéo) demande un autre texte.
-  useEffect(() => { setScenes(null); setError(null); }, [selectedId, look.engine]);
+  // Une autre explication demande un autre texte. Un autre style garde celui qui est relu.
+  useEffect(() => { setScenes(null); setError(null); }, [selectedId]);
   // Avancement, vidéo prête et erreurs s'affichent en haut : on y ramène, car le bouton est plus bas.
   useEffect(() => { if (running || result || error) topRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [running, result, error]);
 
@@ -100,7 +97,7 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, job
     if (scenes && !window.confirm('Réécrire le texte ? Vos corrections seront remplacées.')) return;
     setWriting(true);
     setError(null);
-    try { setScenes((await writeVideoScript(doc.id, look.engine)).scenes); } catch (err) { setError(err instanceof Error ? err.message : 'Écriture impossible'); } finally { setWriting(false); }
+    try { setScenes((await writeVideoScript(doc.id, look.engine)).scenes.map((s, source) => ({ ...s, source }))); } catch (err) { setError(err instanceof Error ? err.message : 'Écriture impossible'); } finally { setWriting(false); }
   };
 
   const run = async (j: Omit<VideoJob, 'id'>) => {
@@ -136,6 +133,17 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, job
     if (!doc) return;
     if (result && !published && !window.confirm(`La vidéo de « ${result.title} » n’est pas encore validée : la nouvelle la remplacera. Continuer ?`)) return;
     run({ url: `${API_CONFIG.adminVideosUrl}/generate/${doc.id}`, body: { look, ...(scenes ? { script: scenes } : {}) }, documentId: doc.id, title: doc.title });
+  };
+
+  const keepLook = async () => {
+    setSavingLook(true);
+    setError(null);
+    try {
+      await saveAdminSettings(lookToSettings(look));
+      onUsualLook(look);
+      setOwn({});
+      setSavedLook(true);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Enregistrement impossible'); } finally { setSavingLook(false); }
   };
 
   const runNow = useRef(run);
@@ -217,7 +225,7 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, job
           <ul className="max-h-72 overflow-y-auto rounded-2xl border border-border divide-y divide-border">
             {shown.map(d => (
               <li key={d.id}>
-                <button type="button" disabled={working || writing} aria-pressed={d.id === selectedId} onClick={() => onSelect(d.id)}
+                <button type="button" disabled={working || writing} aria-pressed={d.id === selectedId} onClick={() => { if (selectedId && d.id !== selectedId) setOwn({}); setSavedLook(false); onSelect(d.id); }}
                   className={`w-full min-h-11 px-4 py-2.5 text-left flex items-center gap-3 disabled:opacity-60 ${d.id === selectedId ? 'bg-primary/10 font-semibold' : 'hover:bg-muted'}`}>
                   <span className="flex-1 min-w-0 truncate">{d.title || '(sans titre)'}</span>
                   {withVideo.has(d.id) && <Badge variant="secondary" className="shrink-0">a une vidéo</Badge>}
@@ -234,18 +242,11 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, job
       <Section
         title="2. Relire le texte"
         icon={<PenLine className="h-5 w-5 text-muted-foreground" />}
-        help="L’IA propose le texte à partir de l’explication. Corrigez-le avant de créer la vidéo : vos changements sont pris en compte."
-        aside={scenes && <Badge variant="secondary">{scenes.length} scène{scenes.length > 1 ? 's' : ''} · environ {seconds} s</Badge>}
+        help="L’IA propose le texte à partir de l’explication. Corrigez-le, et changez l’ordre des sections avec les flèches."
+        aside={scenes && <Badge variant="secondary">{scenes.length} section{scenes.length > 1 ? 's' : ''} · environ {seconds} s</Badge>}
       >
         <div className="space-y-4">
-          {scenes && (
-            <ol className="space-y-3">
-              {scenes.map((s, i) => (
-                <SceneEditor key={i} scene={s} index={i} onChange={next => setScenes(scenes.map((x, j) => (j === i ? next : x)))}
-                  onRemove={scenes.length > 1 ? () => setScenes(scenes.filter((_, j) => j !== i)) : undefined} />
-              ))}
-            </ol>
-          )}
+          {scenes && <SceneList scenes={scenes} onChange={setScenes} id="scene" texts="ouverts" />}
           <Button type="button" variant={scenes ? 'outline' : 'default'} onClick={write} disabled={!doc || writing || working || blocked.text} className="gap-2">
             {writing ? <Spinner /> : <Sparkles className="h-4 w-4" />}{writing ? 'Écriture…' : scenes ? 'Réécrire avec l’IA' : 'Écrire le texte avec l’IA'}
           </Button>
@@ -253,13 +254,26 @@ export function CreateTab({ documents, withVideo, look, blocked, selectedId, job
         </div>
       </Section>
 
-      <Section title="3. Créer la vidéo" icon={<Clapperboard className="h-5 w-5 text-muted-foreground" />}>
+      <Section
+        title="3. Choisir l’apparence"
+        icon={<Palette className="h-5 w-5 text-muted-foreground" />}
+        help="Pour cette vidéo seulement. Elle part de vos réglages habituels, dans l’onglet « Apparence »."
+      >
+        <LookEditor look={look} set={fields => { setSavedLook(false); setOwn(o => ({ ...o, ...fields })); }} id="create" watermarkUrl={watermarkUrl} title={doc?.title || undefined} />
+        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 empty:hidden">
+          {changed && <Button type="button" variant="link" className="px-0 gap-2" onClick={keepLook} disabled={savingLook}>{savingLook && <Spinner />}Utiliser aussi pour les prochaines vidéos</Button>}
+          {changed && <Button type="button" variant="link" className="px-0 text-muted-foreground" onClick={() => setOwn({})} disabled={savingLook}>Revenir à mes réglages habituels</Button>}
+          <Saved show={savedLook}>Enregistré pour les prochaines vidéos</Saved>
+        </div>
+      </Section>
+
+      <Section title="4. Créer la vidéo" icon={<Clapperboard className="h-5 w-5 text-muted-foreground" />}>
         <div className="space-y-3">
           <Button type="button" onClick={create} disabled={!doc || writing || working || Boolean(blocked.video) || emptyVoice} variant={scenes ? 'default' : 'outline'} className="gap-2">
             {running ? <Spinner /> : <Clapperboard className="h-4 w-4" />}{scenes ? 'Créer la vidéo' : 'Créer sans relire le texte'}
           </Button>
           {blocked.video && <p className="text-sm text-amber-800 dark:text-amber-300">{blocked.video}</p>}
-          {emptyVoice && <p className="text-sm text-amber-800 dark:text-amber-300">Une scène n’a pas de texte pour la voix : complétez-la ou retirez-la.</p>}
+          {emptyVoice && <p className="text-sm text-amber-800 dark:text-amber-300">Une section n’a pas de texte pour la voix : complétez-la ou retirez-la.</p>}
           <p className="text-sm text-muted-foreground">Rien n’est publié sans votre accord : vous validez la vidéo après l’avoir regardée.</p>
         </div>
       </Section>

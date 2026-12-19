@@ -43,7 +43,7 @@ export function LookTab({ look, onChange, watermarkUrl, onWatermark }: {
   return (
     <div className="grid lg:grid-cols-[minmax(0,1fr)_20rem] gap-6 items-start">
       <div className="space-y-6">
-        <Section title="Style" icon={<Palette className="h-5 w-5 text-muted-foreground" />} help="Ces choix s’appliquent aux prochaines vidéos. Pour une vidéo qui existe déjà, utilisez son bouton « Modifier ».">
+        <Section title="Style" icon={<Palette className="h-5 w-5 text-muted-foreground" />} help="Vos réglages habituels, pour les prochaines vidéos. Vous pouvez les changer pour une seule vidéo : en la créant, ou avec son bouton « Modifier ».">
           <StyleFields look={look} set={set} id="look" />
         </Section>
 

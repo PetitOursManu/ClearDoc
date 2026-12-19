@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Clapperboard, Loader2, Pencil, Trash2 } from 'lucide-react';
+import { Clapperboard, Loader2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DialogError } from '@/components/DialogError';
 import { API_CONFIG, GeneratedVideo, getVideoProject, VideoScene } from '@/config/apiConfig';
-import { SCENE_LABELS, VideoJob, VideoLook } from './look';
-import { LogoFields, LookPreview, StyleFields, TextFields } from './LookFields';
-import { SceneFields } from './SceneFields';
+import { VideoJob, VideoLook } from './look';
+import { LookEditor } from './LookEditor';
+import { SceneList } from './SceneList';
 
 type Mode = 'garder' | 'affichage' | 'tout';
 
@@ -38,7 +37,6 @@ export function EditVideoDialog({ video, published, defaultLook, watermarkUrl, r
   const [original, setOriginal] = useState<VideoScene[] | null>(null);
   const [scenes, setScenes] = useState<VideoScene[]>([]);
   const [mode, setMode] = useState<Mode>('garder');
-  const [open, setOpen] = useState<number | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,11 +55,6 @@ export function EditVideoDialog({ video, published, defaultLook, watermarkUrl, r
   }, [video.videoUrl]);
 
   const set = (fields: Partial<VideoLook>) => setLook(l => ({ ...l, ...fields }));
-  const move = (from: number, to: number) => setScenes(list => {
-    const next = [...list];
-    next.splice(to, 0, ...next.splice(from, 1));
-    return next;
-  });
   /** Voix corrigée, ou dont le fichier a disparu. */
   const toRead = (s: VideoScene) => {
     const from = original?.find(o => o.source === s.source);
@@ -113,58 +106,21 @@ export function EditVideoDialog({ video, published, defaultLook, watermarkUrl, r
             </div>
             {!original && <p className="text-sm rounded-xl bg-amber-50 dark:bg-amber-900/20 text-amber-900 dark:text-amber-200 px-3 py-2">ClearDoc n’a pas gardé le texte et l’audio de cette vidéo, car elle date d’avant cette fonction. Refaites-la une fois entièrement : elle sera ensuite modifiable.</p>}
 
-            <div className="grid lg:grid-cols-[minmax(0,1fr)_20rem] gap-5 items-start">
-              <Tabs defaultValue="texte" className="min-w-0">
-                <TabsList className="h-auto flex-wrap justify-start gap-1">
-                  <TabsTrigger value="texte" className="min-h-9">Texte et logo</TabsTrigger>
-                  <TabsTrigger value="style" className="min-h-9">Style</TabsTrigger>
-                  <TabsTrigger value="sections" className="min-h-9">Sections{original && mode !== 'tout' ? ` (${scenes.length})` : ''}</TabsTrigger>
-                </TabsList>
-                <TabsContent value="texte" className="pt-4 space-y-6">
-                  <TextFields look={look} set={set} id="edit" hasLogo={Boolean(watermarkUrl)} />
-                  {watermarkUrl ? <LogoFields look={look} set={set} id="edit" /> : <p className="text-sm text-muted-foreground">Aucun logo : ajoutez-en un dans l’onglet « Apparence ».</p>}
-                </TabsContent>
-                <TabsContent value="style" className="pt-4"><StyleFields look={look} set={set} id="edit" /></TabsContent>
-                <TabsContent value="sections" className="pt-4">
-                  {mode === 'tout' || !original ? (
-                    <p className="text-sm text-muted-foreground">L’IA va écrire de nouvelles sections. Vous pourrez changer leur ordre ensuite, avec ce même bouton « Modifier ».</p>
-                  ) : (
-                    <>
-                      <p className="mb-3 text-sm text-muted-foreground">
-                        Changez l’ordre avec les flèches. {mode === 'affichage' ? 'L’IA refait les titres et les textes à l’écran.' : 'Le crayon ouvre les textes.'}
-                      </p>
-                      <ol className="space-y-2">
-                        {scenes.map((s, i) => (
-                          <li key={s.source ?? i} className="rounded-2xl border border-border p-3 space-y-3">
-                            <div className="flex items-center gap-2">
-                              <span className="h-7 w-7 shrink-0 rounded-full bg-muted grid place-items-center text-sm font-bold">{i + 1}</span>
-                              <div className="min-w-0 flex-1">
-                                <p className="font-semibold truncate">{s.titre}</p>
-                                <p className="text-sm text-muted-foreground truncate">{s.voix}</p>
-                              </div>
-                              {toRead(s) ? <Badge className="shrink-0 hidden sm:inline-flex">voix à refaire</Badge>
-                                : s.type && <Badge variant="secondary" className="shrink-0 hidden sm:inline-flex">{SCENE_LABELS[s.type] ?? s.type}</Badge>}
-                              <div className="flex shrink-0">
-                                <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={i === 0} onClick={() => move(i, i - 1)} aria-label={`Monter « ${s.titre} »`}><ArrowUp className="h-4 w-4" /></Button>
-                                <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={i === scenes.length - 1} onClick={() => move(i, i + 1)} aria-label={`Descendre « ${s.titre} »`}><ArrowDown className="h-4 w-4" /></Button>
-                                {mode === 'garder' && <Button type="button" variant="ghost" size="icon" className="h-9 w-9" aria-expanded={open === s.source} onClick={() => setOpen(open === s.source ? null : s.source ?? null)} aria-label={`Modifier les textes de « ${s.titre} »`}><Pencil className="h-4 w-4" /></Button>}
-                                <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={scenes.length === 1} onClick={() => setScenes(scenes.filter((_, j) => j !== i))} aria-label={`Retirer « ${s.titre} »`}><Trash2 className="h-4 w-4" /></Button>
-                              </div>
-                            </div>
-                            {mode === 'garder' && open === s.source && <SceneFields scene={s} id={`edit-scene-${s.source}`} onChange={next => setScenes(scenes.map((x, j) => (j === i ? next : x)))} />}
-                          </li>
-                        ))}
-                      </ol>
-                      {scenes.length < original.length && <Button type="button" variant="link" className="px-0" onClick={() => setScenes([...scenes, ...original.filter(o => !scenes.some(s => s.source === o.source))])}>Remettre les sections retirées</Button>}
-                    </>
-                  )}
-                </TabsContent>
-              </Tabs>
-              <div className="order-first lg:order-none lg:sticky lg:top-0 space-y-2">
-                <LookPreview look={look} watermarkUrl={watermarkUrl} title={video.title || undefined} />
-                <p className="text-xs text-muted-foreground text-center">Aperçu de la mise en page, avec un texte d’exemple</p>
-              </div>
-            </div>
+            <LookEditor look={look} set={set} id="edit" watermarkUrl={watermarkUrl} title={video.title || undefined} stickyClass="lg:top-0" extra={{
+              label: `Sections${original && mode !== 'tout' ? ` (${scenes.length})` : ''}`,
+              content: mode === 'tout' || !original ? (
+                <p className="text-sm text-muted-foreground">L’IA va écrire de nouvelles sections. Vous pourrez changer leur ordre ensuite, avec ce même bouton « Modifier ».</p>
+              ) : (
+                <>
+                  <p className="mb-3 text-sm text-muted-foreground">
+                    Changez l’ordre avec les flèches. {mode === 'affichage' ? 'L’IA refait les titres et les textes à l’écran.' : 'Le crayon ouvre les textes.'}
+                  </p>
+                  <SceneList scenes={scenes} onChange={setScenes} id="edit-scene" texts={mode === 'garder' ? 'crayon' : 'aucun'}
+                    badge={s => (toRead(s) ? <Badge className="shrink-0 hidden sm:inline-flex">voix à refaire</Badge> : null)} />
+                  {scenes.length < original.length && <Button type="button" variant="link" className="px-0" onClick={() => setScenes([...scenes, ...original.filter(o => !scenes.some(s => s.source === o.source))])}>Remettre les sections retirées</Button>}
+                </>
+              ),
+            }} />
           </div>
         )}
 
