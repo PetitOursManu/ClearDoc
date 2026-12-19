@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, FileText, Loader2, Lock } from 'lucide-react';
+import { Building2, ExternalLink, FileText, Loader2, Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SiteLayout, StructureCards, structureTint } from '@/components/site/SiteLayout';
 import { UnlockDialog } from '@/components/StructurePicker';
 import { InfoBlockView, blockSpan } from '@/components/InfoBlockView';
 import { Cleary } from '@/components/Cleary';
+import { ClearDocLogo } from '@/components/ClearDocLogo';
 import { useStructure } from '@/contexts/StructureContext';
 import { getInfoBlocks, getPdfFiles, InfoBlock } from '@/config/apiConfig';
 
@@ -56,7 +57,9 @@ export function InfoPage() {
         <header className="rounded-3xl p-6 sm:p-10 text-ink flex flex-col sm:flex-row sm:items-center gap-5" style={{ backgroundColor: tint }}>
           {selected?.logoUrl
             ? <img src={selected.logoUrl} alt="" className="h-20 w-20 rounded-3xl bg-white object-contain p-2 shrink-0" />
-            : <span className="h-20 w-20 rounded-3xl bg-white grid place-items-center shrink-0"><Cleary className="h-14 w-12" mood="happy" /></span>}
+            : selected
+              ? <span className="h-20 w-20 rounded-3xl bg-white grid place-items-center shrink-0"><Building2 className="h-10 w-10" aria-hidden="true" /></span>
+              : <ClearDocLogo className="h-20 w-20 rounded-3xl" />}
           <div className="min-w-0">
             <p className="text-sm font-semibold uppercase tracking-wide opacity-80">Informations et documents</p>
             <h1 className="font-display text-3xl xs:text-4xl sm:text-5xl font-semibold leading-tight">{selected?.name ?? 'Pour tout le groupe'}</h1>
