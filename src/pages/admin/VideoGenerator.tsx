@@ -84,8 +84,8 @@ export function VideoGenerator() {
   const tabs: { id: TabId; label: string; content: ReactNode }[] = [
     {
       id: 'creer', label: 'Créer',
-      content: <CreateTab documents={documents} withVideo={new Set(videos.map(v => v.documentId))} look={look} blocked={blocked} selectedId={selectedId} job={job}
-        onSelect={setSelectedId} onPublished={refreshVideos} onEdit={video => setEditing({ video, published: false })} />,
+      content: <CreateTab documents={documents} withVideo={new Set(videos.map(v => v.documentId))} look={look} watermarkUrl={watermarkUrl} blocked={blocked} selectedId={selectedId} job={job}
+        onSelect={setSelectedId} onUsualLook={setLook} onPublished={refreshVideos} onEdit={video => setEditing({ video, published: false })} />,
     },
     {
       id: 'videos', label: `Vidéos publiées (${videos.length})`,
