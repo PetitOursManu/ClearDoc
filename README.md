@@ -15,7 +15,7 @@ ClearDoc is a web application to store and browse explanations of payslip lines.
 
 ## Requirements
 
-- **Node.js 18 or higher** — [Download here](https://nodejs.org)
+- **Node.js 20.19 or higher** (22 recommended) — [Download here](https://nodejs.org)
 - **build-essential and python3** — required by the SQLite package to compile on Linux/Debian:
 
 ```bash
