@@ -952,6 +952,8 @@ export interface AgentSettings {
   model: string;
   temperature: number;
   maxTokens: number;
+  /** Le modèle réfléchit avant de répondre (coupé par défaut). */
+  thinking: boolean;
   welcome: string;
   perHour: number;
   perDay: number;

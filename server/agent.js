@@ -43,6 +43,7 @@ export const DEFAULT_AGENT = {
   model: '',
   temperature: 0.2,
   maxTokens: 600,
+  thinking: false,
   welcome: 'Bonjour ! Je suis Cleary. Je réponds à vos questions sur la fiche de paie, avec les informations de ClearDoc.',
   perHour: 20,
   perDay: 400,
@@ -55,9 +56,11 @@ export const DEFAULT_AGENT = {
 };
 
 export class AgentError extends Error {
-  constructor(message, status = 400) {
+  /** `publicMessage` : le texte montré aux visiteurs, quand `message` s'adresse à l'admin. */
+  constructor(message, status = 400, publicMessage = null) {
     super(message);
     this.status = status;
+    this.publicMessage = publicMessage || message;
   }
 }
 
@@ -91,7 +94,7 @@ export function saveAgentSettings(db, input = {}, setSetting) {
   const cur = readAgentSettings(db);
   const next = { ...cur };
   const bool = (k) => { if (input[k] !== undefined) next[k] = Boolean(input[k]); };
-  bool('enabled'); bool('sttEnabled');
+  bool('enabled'); bool('sttEnabled'); bool('thinking');
   if (input.name !== undefined) next.name = String(input.name || 'Cleary').trim().slice(0, 40) || 'Cleary';
   if (input.provider !== undefined) {
     if (!PROVIDERS[input.provider]) throw new AgentError('Fournisseur inconnu');
@@ -252,60 +255,89 @@ export function contextMessage(snippets, question) {
  * ============================================================ */
 
 /**
- * Jetons ajoutés à la limite pour Anthropic : les modèles récents réfléchissent avant
- * de répondre, et cette réflexion compte dans max_tokens.
+ * Jetons ajoutés à la limite quand le modèle réfléchit avant de répondre : cette
+ * réflexion compte dans max_tokens. Toujours pour Anthropic (les modèles récents
+ * réfléchissent), sinon selon le réglage « Réflexion ».
  */
-const ANTHROPIC_THINKING_ROOM = 4096;
+export const THINKING_ROOM = 4096;
+
+const providerError = (data, status) => {
+  const msg = data?.error?.message || data?.error || `HTTP ${status}`;
+  return typeof msg === 'string' ? msg : JSON.stringify(msg);
+};
+
+/** Réponse vide car coupée : la réflexion a pris toute la place. */
+const cutError = (settings, advice) => new AgentError(
+  `Réponse coupée par le service d’IA : ${advice}`, 502,
+  `La réponse de ${settings.name} a été coupée. Réessayez, ou posez une question plus courte.`,
+);
 
 /**
  * @returns {Promise<string>} le texte de la réponse
  */
-export async function callModel({ settings, apiKey, system, messages, fetchImpl = fetch, timeoutMs = 30000 }) {
+export async function callModel({ settings, apiKey, system, messages, fetchImpl = fetch, timeoutMs = settings.thinking ? 40000 : 30000 }) {
   const chat = effectiveChat(settings);
   if (isWebModel(chat.model)) throw new AgentError('Modèle refusé (accès au web)');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     let res;
+    let data;
+    let roomForThinking = chat.anthropic || Boolean(settings.thinking);
     if (chat.anthropic) {
       res = await fetchImpl(`${chat.baseUrl}/messages`, {
         method: 'POST',
         signal: controller.signal,
         headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
         // Pas de `temperature` : les modèles Claude récents ne l'acceptent plus.
-        body: JSON.stringify({ model: chat.model, system, messages, max_tokens: settings.maxTokens + ANTHROPIC_THINKING_ROOM }),
+        body: JSON.stringify({ model: chat.model, system, messages, max_tokens: settings.maxTokens + THINKING_ROOM }),
       });
+      data = await res.json().catch(() => ({}));
     } else {
-      res = await fetchImpl(`${chat.baseUrl}/chat/completions`, {
-        method: 'POST',
-        signal: controller.signal,
-        headers: {
-          'content-type': 'application/json',
-          ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
-          ...(settings.provider === 'openrouter' ? { 'X-Title': 'ClearDoc' } : {}),
-        },
-        // Aucun « tools », « plugins » ni « web_search_options » : le modèle ne peut que lire ce message.
-        body: JSON.stringify({
-          model: chat.model,
-          messages: [{ role: 'system', content: system }, ...messages],
-          temperature: settings.temperature,
-          max_tokens: settings.maxTokens,
-        }),
-      });
+      const openrouter = settings.provider === 'openrouter';
+      const ask = async (reasoning) => {
+        res = await fetchImpl(`${chat.baseUrl}/chat/completions`, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'content-type': 'application/json',
+            ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
+            ...(openrouter ? { 'X-Title': 'ClearDoc' } : {}),
+          },
+          // Aucun « tools », « plugins » ni « web_search_options » : le modèle ne peut que lire ce message.
+          body: JSON.stringify({
+            model: chat.model,
+            messages: [{ role: 'system', content: system }, ...messages],
+            temperature: settings.temperature,
+            max_tokens: settings.maxTokens + (roomForThinking ? THINKING_ROOM : 0),
+            ...(reasoning ? { reasoning } : {}),
+          }),
+        });
+        data = await res.json().catch(() => ({}));
+      };
+      // Seul OpenRouter a une option commune à tous les modèles ; il l'ignore pour ceux
+      // qui ne réfléchissent pas. Ailleurs, une option inconnue ferait refuser la question.
+      await ask(openrouter ? { enabled: roomForThinking } : null);
+      // Quelques modèles réfléchissent toujours et refusent qu'on le coupe : on leur laisse la place.
+      if (openrouter && !roomForThinking && res.status === 400 && /reasoning/i.test(providerError(data, res.status))) {
+        roomForThinking = true;
+        await ask(null);
+      }
     }
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const msg = data?.error?.message || data?.error || `HTTP ${res.status}`;
-      throw new AgentError(`Le service d’IA a refusé : ${String(msg).slice(0, 200)}`, 502);
-    }
-    const text = chat.anthropic
+    if (!res.ok) throw new AgentError(`Le service d’IA a refusé : ${providerError(data, res.status).slice(0, 200)}`, 502);
+    const choice = data.choices?.[0];
+    const raw = chat.anthropic
       ? (data.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('')
-      : data.choices?.[0]?.message?.content;
-    if (chat.anthropic && !text.trim() && data.stop_reason === 'max_tokens') {
-      throw new AgentError('Réponse coupée par le service d’IA : augmentez la longueur maximale des réponses', 502);
+      : choice?.message?.content;
+    // Certains services laissent la réflexion dans le texte, entre balises <think>.
+    const text = typeof raw === 'string' ? raw.replace(/^\s*<think>[\s\S]*?(<\/think>|$)/i, '').trim() : null;
+    if (!text && (chat.anthropic ? data.stop_reason === 'max_tokens' : choice?.finish_reason === 'length')) {
+      throw cutError(settings, roomForThinking
+        ? 'augmentez la longueur maximale des réponses'
+        : 'le modèle a réfléchi trop longtemps. Activez « Réflexion avant de répondre » pour lui laisser plus de place, ou choisissez un autre modèle');
     }
-    if (typeof text !== 'string') throw new AgentError('Réponse illisible du service d’IA', 502);
-    return text.trim();
+    if (text === null) throw new AgentError('Réponse illisible du service d’IA', 502);
+    return text;
   } catch (err) {
     if (err?.name === 'AbortError') throw new AgentError('Le service d’IA ne répond pas', 504);
     if (err instanceof AgentError) throw err;

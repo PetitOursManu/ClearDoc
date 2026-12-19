@@ -304,7 +304,7 @@ function cleanRow(table, row) {
 const KOSMY_KEYS = ['KOSMY_BOARD_ISSUER', 'KOSMY_BOARD_CLIENT_ID'];
 const AI_KEYS = ['AI_API_BASE_URL', 'AI_MODEL'];
 const AGENT_PARTS = [
-  { secret: 'AGENT_API_KEY', fields: ['provider', 'baseUrl', 'model'] },
+  { secret: 'AGENT_API_KEY', fields: ['provider', 'baseUrl', 'model', 'thinking'] },
   { secret: 'AGENT_STT_API_KEY', fields: ['sttProvider', 'sttBaseUrl', 'sttModel'] },
 ];
 
