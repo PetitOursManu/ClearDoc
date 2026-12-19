@@ -63,11 +63,11 @@ export function VideoGenerator() {
   if (loading) return <div className="py-24 flex justify-center"><Loader2 className="h-8 w-8 animate-spin text-muted-foreground" /></div>;
   if (!ai) return <div className="px-4 py-8 max-w-5xl mx-auto"><AdminPageHeader title="Vidéos" /><DialogError message={error} /></div>;
 
-  const engineReady = remotion.installed && !(look.engine === 'studio' && remotion.missing?.length);
+  const engineReady = remotion.installed && !remotion.missing?.length && !remotion.installing;
   const missing = [
     !ai.text.ready && 'régler l’écriture du texte',
     !ai.voice.ready && 'régler la voix',
-    !engineReady && (remotion.installed ? 'mettre à jour le moteur' : 'installer le moteur'),
+    !engineReady && (remotion.installing ? 'attendre la fin de l’installation du moteur' : remotion.installed ? 'mettre à jour le moteur' : 'installer le moteur'),
   ].filter(Boolean);
   const blocked = {
     text: !canGenerateVideos || !ai.text.ready,
@@ -95,7 +95,7 @@ export function VideoGenerator() {
       <ul className="flex flex-wrap gap-2 mb-6" aria-label="Préparation">
         <Step done={ai.text.ready} label={`Texte : ${ai.text.providers[ai.text.provider].label}`} todo="Régler l’écriture du texte" onFix={() => setTab('ia')} />
         <Step done={ai.voice.ready} label={`Voix : ${ai.voice.providers[ai.voice.provider].label}`} todo="Régler la voix" onFix={() => setTab('ia')} />
-        <Step done={engineReady} label="Moteur installé" todo={remotion.installed ? 'Mettre à jour le moteur' : 'Installer le moteur'} onFix={() => setTab('moteur')} />
+        <Step done={engineReady} label="Moteur installé" todo={remotion.installing ? 'Moteur en cours d’installation' : remotion.installed ? 'Mettre à jour le moteur' : 'Installer le moteur'} onFix={() => setTab('moteur')} />
       </ul>
       <Tabs value={tab} onValueChange={v => setTab(v as TabId)}>
         <TabsList className="h-auto flex-wrap justify-start gap-1 mb-6">

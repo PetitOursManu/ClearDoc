@@ -97,7 +97,7 @@ function startClearDoc() {
   const { requireAuth, read: readAdminSession } = sessions;
   const actions = createAdminActions({
     db, getSetting, setSetting, delSetting, uploadsDir, videosDir,
-    watermarkPath: path.join(dir, 'watermark.png'), remotionDir: path.join(dir, 'no-remotion'),
+    watermarkPath: path.join(dir, 'watermark.png'),
   });
 
   const app = express();

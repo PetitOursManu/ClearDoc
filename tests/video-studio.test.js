@@ -13,7 +13,8 @@ import path from 'node:path';
 import {
   normalizeScenes, wordsFromAlignment, estimateWords, studioDuration, generateStudioTSX, generateTimedAudio, FPS,
 } from '../services/videoStudio.js';
-import { renderCommand } from '../services/videoGenerator.js';
+import { prepareWorkspace, renderCommand } from '../services/videoGenerator.js';
+import { createVideoEngine, isNewer } from '../services/videoEngine.js';
 
 describe('scènes', () => {
   test('types vérifiés, première scène intro, dernière résumé, champs bornés', () => {
@@ -82,14 +83,136 @@ describe('code généré', () => {
   });
 });
 
-describe('dossier de données', () => {
-  test('sons et vidéo dans DATA_DIR, pas dans data/ du projet', () => {
-    const dataDir = path.join(os.tmpdir(), 'donnees-cleardoc');
-    const { args, output } = renderCommand({ componentName: 'X', slug: 'prime_1', dataDir, quality: 'light' });
-    assert.equal(output, path.join(dataDir, 'videos', 'prime_1.mp4'));
-    assert.ok(args.includes(output));
-    assert.ok(args.includes(`--public-dir=${dataDir}`));
+describe('moteur vidéo', () => {
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cleardoc-moteur-'));
+  const write = (file, content = '{}') => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, content); };
+  const APP = { dependencies: { react: '^18.3.1', 'react-dom': '^18.3.1', 'lucide-react': '^0.446.0', '@fontsource/fredoka': '^5.3.1', '@fontsource/nunito': '^5.3.1' } };
+
+  /** Moteur avec un faux npm : « installe » les paquets demandés dans le package.json du dossier. */
+  function setup({ latest = '4.0.550', all = [], fail = null, tryOut = async () => {} } = {}) {
+    const root = tmp();
+    const [dataDir, appDir] = [path.join(root, 'data'), path.join(root, 'app')];
+    fs.mkdirSync(dataDir);
+    write(path.join(appDir, 'package.json'), JSON.stringify(APP));
+    const o = { latest, fail, tryOut, commands: [] };
+    const engine = () => createVideoEngine({
+      dataDir, appDir, now: () => o.time ?? 0,
+      fetchImpl: async (url) => (o.latest ? new Response(JSON.stringify(url.endsWith('/latest') ? { version: o.latest } : { versions: Object.fromEntries(all.map((v) => [v, {}])) })) : new Response('', { status: 503 })),
+      run: async (program, args, { cwd, shell }) => {
+        o.commands.push(shell ? program : args.slice(1).join(' '));
+        if (o.fail) throw new Error(o.fail);
+        if (!shell) return;
+        for (const [name, version] of Object.entries(JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'))).dependencies)) {
+          write(path.join(cwd, 'node_modules', ...name.split('/'), 'package.json'), JSON.stringify({ version }));
+        }
+      },
+      tryOut: (dir) => o.tryOut(dir),
+    });
+    return { o, root, dataDir, appDir, engine, clean: () => fs.rmSync(root, { recursive: true, force: true }) };
+  }
+
+  test('versions comparées comme des nombres', () => {
+    assert.ok(isNewer('4.0.1000', '4.0.999'));
+    assert.ok(!isNewer('4.0.9', '4.0.10'));
+    assert.ok(!isNewer('4.1.0-alpha12', '4.0.550'), 'une version d’essai n’est jamais proposée');
+  });
+
+  test('installé avec les données : toujours là après un redéploiement', async () => {
+    const t = setup();
+    const first = t.engine();
+    assert.deepEqual(first.status(), { installed: false, version: null, missing: [], installing: false });
+    const tried = [];
+    t.o.tryOut = async (dir) => { tried.push(path.basename(dir)); assert.equal(first.status().installing, true); };
+    await first.install();
+    assert.deepEqual(tried, ['moteur-video.nouveau'], 'essayé avant d’être mis en service');
+    assert.equal(first.dir, path.join(t.dataDir, 'moteur-video'));
+    assert.match(t.o.commands[0], /^npm install /);
+    assert.equal(t.o.commands[1], 'browser ensure');
+    // Redéploiement : nouveau programme, mêmes données.
+    assert.deepEqual(t.engine().status(), { installed: true, version: '4.0.550', missing: [], installing: false });
+    assert.deepEqual(fs.readdirSync(t.dataDir), ['moteur-video'], 'aucun reste');
+    t.clean();
+  });
+
+  test('mise à jour : remplace l’ancienne ; un essai raté la laisse en service', async () => {
+    const t = setup();
+    const engine = t.engine();
+    await engine.install();
+    t.o.latest = '4.0.560';
+    t.o.time = 2 * 60 * 60 * 1000;
+    t.o.tryOut = async () => { throw new Error('rendu impossible'); };
+    await assert.rejects(engine.install(), /rendu impossible.*ancienne version \(4\.0\.550\) reste en service/);
+    assert.deepEqual([engine.status().version, engine.status().installing], ['4.0.550', false]);
+    t.o.tryOut = async () => {};
+    await engine.install();
+    assert.equal(engine.status().version, '4.0.560');
+    assert.deepEqual(fs.readdirSync(t.dataDir), ['moteur-video']);
+    t.clean();
+  });
+
+  test('téléchargement raté, npm muet, deux installations à la fois : message clair', async () => {
+    const t = setup({ fail: 'plus de place' });
+    const engine = t.engine();
+    await assert.rejects(engine.install(), (e) => /plus de place/.test(e.message) && !/ancienne version/.test(e.message));
+    assert.deepEqual(fs.readdirSync(t.dataDir), []);
+    t.o.fail = null;
+    t.o.latest = null;
+    t.o.time = 2 * 60 * 60 * 1000;
+    await assert.rejects(engine.install(), /dernière version de Remotion/);
+    t.o.latest = '4.0.550';
+    let release;
+    t.o.tryOut = () => new Promise((r) => { release = r; });
+    const running = engine.install();
+    await assert.rejects(engine.install(), /déjà en cours/);
+    await assert.rejects(engine.uninstall(), /en cours/);
+    while (!release) await new Promise((r) => setTimeout(r, 5));
+    release();
+    await running;
+    await engine.uninstall();
+    assert.equal(engine.status().installed, false);
+    t.clean();
+  });
+
+  test('Remotion 5 sorti : on reste sur la plus récente des 4', async () => {
+    const t = setup({ latest: '5.0.2', all: ['4.0.99', '4.0.600', '4.1.0-alpha3', '4.0.580', '5.0.2'] });
+    assert.deepEqual(await t.engine().latest(), { version: '4.0.600', next: '5.0.2' });
+    t.clean();
+  });
+
+  test('arrêt du serveur pendant l’échange : l’ancienne version est remise en place', async () => {
+    const t = setup();
+    await t.engine().install();
+    fs.renameSync(path.join(t.dataDir, 'moteur-video'), path.join(t.dataDir, 'moteur-video.ancien'));
+    fs.mkdirSync(path.join(t.dataDir, 'moteur-video.nouveau'));
+    assert.equal(t.engine().status().version, '4.0.550');
+    t.clean();
+  });
+
+  test('ClearDoc demande un autre paquet ou une autre version : mise à jour demandée', async () => {
+    const t = setup();
+    const engine = t.engine();
+    await engine.install();
+    write(path.join(t.appDir, 'package.json'), JSON.stringify({ dependencies: { ...APP.dependencies, 'lucide-react': '^0.500.0' } }));
+    assert.deepEqual(engine.status().missing, ['lucide-react']);
+    t.clean();
+  });
+
+  test('dossier de travail : seuls les sons et le filigrane, jamais la base ni les sauvegardes', () => {
+    const root = tmp();
+    write(path.join(root, 'watermark.png'), 'png');
+    const engineDir = path.join(root, 'moteur-video');
+    write(path.join(engineDir, 'rendu', 'src', 'videos', 'ancienne.tsx'), 'x');
+    const work = prepareWorkspace(engineDir, path.join(root, 'watermark.png'));
+    assert.equal(work.watermark, true);
+    assert.deepEqual(fs.readdirSync(work.publicDir).sort(), ['audio', 'branding']);
+    assert.deepEqual(fs.readdirSync(work.videosCodeDir), [], 'le code des vidéos d’avant est retiré');
+    assert.equal(prepareWorkspace(engineDir, path.join(root, 'absent.png')).watermark, false);
+    const args = renderCommand({ componentName: 'X', engineDir, publicDir: work.publicDir, output: path.join(root, 'videos', 'prime_1.mp4'), quality: 'light' });
+    assert.ok(args[0].startsWith(path.join(engineDir, 'node_modules')));
+    assert.ok(args.includes(path.join(root, 'videos', 'prime_1.mp4')));
+    assert.ok(args.includes(`--public-dir=${work.publicDir}`));
     assert.ok(args.includes('--crf=28'));
+    fs.rmSync(root, { recursive: true, force: true });
   });
 });
 

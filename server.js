@@ -8,9 +8,8 @@ import fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
 import { fileURLToPath } from 'url';
 import cookieParser from 'cookie-parser';
-import { spawn, execSync } from 'child_process';
 import { generateVideoForDocument } from './services/videoGenerator.js';
-import { STUDIO_PACKAGES } from './services/videoStudio.js';
+import { createVideoEngine } from './services/videoEngine.js';
 import { createKosmyBoardRouter, migrateKosmyBoard } from './server/kosmyBoard.js';
 import { createKosmyBoardAdminRouter, createJtiStore } from './server/kosmyBoardAdmin.js';
 import { createKosmyBoardUsersRouter } from './server/kosmyBoardUsers.js';
@@ -61,18 +60,17 @@ app.disable('x-powered-by');
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(__dirname, 'data');
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 const VIDEOS_DIR = path.join(DATA_DIR, 'videos');
-const AUDIO_DIR = path.join(DATA_DIR, 'audio');
 const BRANDING_DIR = path.join(DATA_DIR, 'branding');
 const DB_PATH = path.join(DATA_DIR, 'cleardoc.db');
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 if (!fs.existsSync(VIDEOS_DIR)) fs.mkdirSync(VIDEOS_DIR, { recursive: true });
-if (!fs.existsSync(AUDIO_DIR)) fs.mkdirSync(AUDIO_DIR, { recursive: true });
 if (!fs.existsSync(BRANDING_DIR)) fs.mkdirSync(BRANDING_DIR, { recursive: true });
 
 const WATERMARK_PATH = path.join(BRANDING_DIR, 'watermark.png');
-const REMOTION_DIR = path.join(__dirname, 'node_modules', 'remotion');
+// Remotion et son navigateur : avec les données, pour rester en place après un déploiement.
+const videoEngine = createVideoEngine({ dataDir: DATA_DIR, appDir: __dirname });
 
 const db = new Database(DB_PATH);
 
@@ -238,7 +236,7 @@ const adminActions = createAdminActions({
   uploadsDir: UPLOADS_DIR,
   videosDir: VIDEOS_DIR,
   watermarkPath: WATERMARK_PATH,
-  remotionDir: REMOTION_DIR,
+  engineStatus: videoEngine.status,
 });
 
 /** Erreur prévue (introuvable, saisie refusée, conflit) : son statut et son message ; sinon 500 générique. */
@@ -542,9 +540,6 @@ app.delete('/api/descriptions/:id', requireFullAdmin, (req, res) => {
 // Un seul render Remotion à la fois (contrainte mémoire/CPU du conteneur).
 let renderInProgress = false;
 
-const VIDEOS_CODE_DIR = path.join(__dirname, 'src', 'videos');
-const ROOT_TSX_PATH = path.join(__dirname, 'src', 'Root.tsx');
-
 // Helpers SSE
 function openSse(res) {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -557,56 +552,41 @@ function sseWrite(res, payload) {
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-// --- Statut Remotion ---
+// --- Moteur vidéo : état, dernière version, installation ou mise à jour (SSE), retrait ---
 app.get('/api/admin/remotion/status', requireFullAdmin, (_req, res) => {
   res.json(adminActions.remotionStatus());
 });
 
-// --- Installation Remotion (SSE) ---
-app.post('/api/admin/remotion/install', requireFullAdmin, (_req, res) => {
-  openSse(res);
-  const send = (msg) => sseWrite(res, { log: msg });
-
-  const runCmd = (cmd) => new Promise((resolve, reject) => {
-    send(`$ ${cmd}`);
-    const proc = spawn(cmd, { shell: true, cwd: __dirname });
-    proc.stdout.on('data', d => send(d.toString()));
-    proc.stderr.on('data', d => send(d.toString()));
-    proc.on('error', err => reject(err));
-    proc.on('close', code => code === 0 ? resolve() : reject(new Error(`Commande terminée avec le code ${code}`)));
-  });
-
-  (async () => {
-    try {
-      // Tous les paquets @remotion/* doivent avoir exactement la version de `remotion`.
-      const version = execSync('npm view remotion version', { cwd: __dirname }).toString().trim();
-      if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Version de Remotion introuvable');
-      send(`Version de Remotion : ${version}`);
-      await runCmd(`npm install --no-save ${STUDIO_PACKAGES.map(p => `${p}@${version}`).join(' ')}`);
-      send('Installation Remotion terminée.');
-      // Remotion 4.x : "remotion install chromium" n'existe plus, c'est "browser ensure".
-      await runCmd('npx remotion browser ensure');
-      send('Installation Chromium terminée.');
-
-      for (const dir of [VIDEOS_DIR, AUDIO_DIR, VIDEOS_CODE_DIR]) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      send('Dossiers créés.');
-
-      sseWrite(res, { done: true });
-    } catch (e) {
-      sseWrite(res, { error: e.message });
-    }
-    res.end();
-  })();
+app.get('/api/admin/remotion/latest', requireFullAdmin, async (_req, res) => {
+  try {
+    res.json(await videoEngine.latest());
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
 });
 
-// --- Désinstallation Remotion ---
-app.post('/api/admin/remotion/uninstall', requireFullAdmin, (_req, res) => {
+app.post('/api/admin/remotion/install', requireFullAdmin, async (_req, res) => {
+  openSse(res);
+  // La page peut être fermée : l'installation continue, et son état se relit ensuite.
+  const write = (payload) => { if (!res.destroyed) sseWrite(res, payload); };
+  const heartbeat = setInterval(() => { if (!res.destroyed) res.write(': ping\n\n'); }, 15000);
   try {
-    execSync(`npm uninstall --no-save ${STUDIO_PACKAGES.join(' ')}`, { cwd: __dirname });
-    fs.rmSync(VIDEOS_CODE_DIR, { recursive: true, force: true });
-    fs.rmSync(ROOT_TSX_PATH, { force: true });
+    if (renderInProgress) throw new Error('Une vidéo est en cours de création : réessayez quand elle est finie.');
+    await videoEngine.install((log) => write({ log }));
+    write({ done: true });
+  } catch (e) {
+    write({ error: e.message });
+  } finally {
+    clearInterval(heartbeat);
+    res.end();
+  }
+});
+
+app.post('/api/admin/remotion/uninstall', requireFullAdmin, async (_req, res) => {
+  try {
+    if (renderInProgress) return res.status(409).json({ error: 'Une vidéo est en cours de création : réessayez quand elle est finie.' });
+    if (videoEngine.status().installing) return res.status(409).json({ error: 'Une installation est en cours.' });
+    await videoEngine.uninstall();
     res.json({ success: true });
   } catch (e) {
     sendServerError(res, e);
@@ -706,7 +686,7 @@ app.post('/api/admin/videos/generate/:documentId', requireFullAdmin, async (req,
       ai: videoAi,
       script: Array.isArray(script) ? script : undefined,
       send,
-      projectRoot: __dirname,
+      videoEngine,
       dataDir: DATA_DIR,
       theme,
       accentColor,

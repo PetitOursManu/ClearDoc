@@ -8,7 +8,7 @@
 import fs from 'fs';
 import path from 'path';
 import { spawn } from 'child_process';
-import { generateStudioScenes, normalizeScenes, generateTimedAudio, generateStudioTSX, STUDIO_PACKAGES } from './videoStudio.js';
+import { generateStudioScenes, normalizeScenes, generateTimedAudio, generateStudioTSX } from './videoStudio.js';
 import { audioSeconds, isWav } from './audioDuration.js';
 
 const FPS = 30;
@@ -762,42 +762,54 @@ registerRoot(RemotionRoot);
 // ce qui réduit massivement le poids tout en gardant une excellente qualité.
 const QUALITY_CRF = { high: 18, standard: 23, light: 28 };
 
-/** Commande de rendu : sons, filigrane et vidéo dans le dossier de données de l'instance (DATA_DIR). */
-export function renderCommand({ componentName, slug, dataDir, quality = 'high' }) {
-  const output = path.join(dataDir, 'videos', `${slug}.mp4`);
-  return {
-    output,
-    args: [
-      'remotion', 'render', 'src/Root.tsx', componentName, output,
-      '--codec=h264',
-      `--crf=${QUALITY_CRF[quality] || QUALITY_CRF.high}`,
-      '--pixel-format=yuv420p',
-      '--image-format=png',
-      `--public-dir=${dataDir}`,
-      '--log=error',
-    ],
-  };
+/** Dossier de travail d'un rendu, dans celui du moteur (services/videoEngine.js). */
+const WORKSPACE = 'rendu';
+
+/**
+ * Prépare le dossier de travail, vidé à chaque vidéo : le code des scènes, et les seuls
+ * fichiers qu'elles lisent (sons, filigrane). Remotion copie tout le dossier public à
+ * chaque rendu : lui donner celui des données copierait la base, les sauvegardes…
+ */
+export function prepareWorkspace(engineDir, watermarkPath = null) {
+  const root = path.join(engineDir, WORKSPACE);
+  fs.rmSync(root, { recursive: true, force: true });
+  const publicDir = path.join(root, 'public');
+  const audioDir = path.join(publicDir, 'audio');
+  const videosCodeDir = path.join(root, 'src', 'videos');
+  for (const d of [audioDir, videosCodeDir, path.join(publicDir, 'branding')]) fs.mkdirSync(d, { recursive: true });
+  const watermark = Boolean(watermarkPath) && fs.existsSync(watermarkPath);
+  if (watermark) fs.copyFileSync(watermarkPath, path.join(publicDir, 'branding', 'watermark.png'));
+  return { root, publicDir, audioDir, videosCodeDir, rootPath: path.join(root, 'src', 'Root.tsx'), watermark };
 }
 
 /**
- * Programme à lancer : Remotion directement avec Node. Sans passer par npx, introuvable
- * sous Windows sans shell, et dont l'arrêt laissait le vrai rendu continuer.
+ * Rendu : Remotion lancé directement avec Node. Sans passer par npx, introuvable sous
+ * Windows sans shell, et dont l'arrêt laissait le vrai rendu continuer.
  */
-function remotionProgram(projectRoot, args) {
-  const cli = path.join(projectRoot, 'node_modules', '@remotion', 'cli', 'remotion-cli.js');
-  return fs.existsSync(cli) ? [process.execPath, [cli, ...args.slice(1)]] : ['npx', args];
+export function renderCommand({ componentName, engineDir, publicDir, output, quality = 'high', extraArgs = [] }) {
+  return [
+    path.join(engineDir, 'node_modules', '@remotion', 'cli', 'remotion-cli.js'),
+    'render', path.join(WORKSPACE, 'src', 'Root.tsx'), componentName, output,
+    '--codec=h264',
+    `--crf=${QUALITY_CRF[quality] || QUALITY_CRF.high}`,
+    '--pixel-format=yuv420p',
+    '--image-format=png',
+    `--public-dir=${publicDir}`,
+    // Près de 300 Mo par rendu, jamais réutilisés : chaque vidéo a son propre code.
+    '--bundle-cache=false',
+    '--log=error',
+    ...extraArgs,
+  ];
 }
 
 // Render asynchrone (NE JAMAIS bloquer la boucle d'événements Node : le serveur
 // sert aussi le frontend). Timeout pour éviter tout gel permanent si Chromium
 // ne se lance pas.
-export function renderVideo({ componentName, slug, projectRoot, dataDir = path.join(projectRoot, 'data'), quality = 'high', onLog, timeoutMs = 12 * 60 * 1000 }) {
+export function renderVideo({ componentName, engineDir, publicDir, output, quality = 'high', extraArgs, onLog, timeoutMs = 12 * 60 * 1000 }) {
   return new Promise((resolve, reject) => {
-    const { args, output } = renderCommand({ componentName, slug, dataDir, quality });
     fs.mkdirSync(path.dirname(output), { recursive: true });
-
-    const [program, programArgs] = remotionProgram(projectRoot, args);
-    const proc = spawn(program, programArgs, { cwd: projectRoot });
+    const args = renderCommand({ componentName, engineDir, publicDir, output, quality, extraArgs });
+    const proc = spawn(process.execPath, args, { cwd: engineDir });
     let stderr = '';
     let settled = false;
 
@@ -841,8 +853,8 @@ export function renderVideo({ componentName, slug, projectRoot, dataDir = path.j
  * @param {object} params.doc       Ligne `documents` (id, title, description, ...)
  * @param {function} params.getSetting  (key) => string|null
  * @param {function} params.send    (step, message, progress) => void  (SSE)
- * @param {string} params.projectRoot   Racine du projet ClearDoc (__dirname du server)
- * @param {string} [params.dataDir]   Dossier des données (DATA_DIR) ; data/ du projet par défaut
+ * @param {{ dir: string, status: () => { installed: boolean, missing: string[], installing: boolean } }} params.videoEngine  createVideoEngine(…)
+ * @param {string} params.dataDir   Dossier des données (DATA_DIR)
  * @returns {Promise<{ videoUrl: string, slug: string }>}
  */
 /** Moteur choisi : celui de la demande, sinon le réglage, sinon « Studio 2027 ». */
@@ -858,10 +870,15 @@ export async function writeVideoScript({ doc, getSetting, ai, engine }) {
  * Vidéo d'une explication. `ai` : { writeText, speak } (server/videoAi.js). `script` :
  * scènes relues par l'admin ; sans elles, l'IA écrit le texte.
  */
-export async function generateVideoForDocument({ doc, getSetting, ai, script, send, projectRoot, dataDir = path.join(projectRoot, 'data'), theme, accentColor, quality, bg, engine, format, captions, mascot, transitions }) {
-  const videosCodeDir = path.join(projectRoot, 'src', 'videos');
-  const rootPath = path.join(projectRoot, 'src', 'Root.tsx');
-  const audioDir = path.join(dataDir, 'audio');
+export async function generateVideoForDocument({ doc, getSetting, ai, script, send, videoEngine: installed, dataDir, theme, accentColor, quality, bg, engine, format, captions, mascot, transitions }) {
+  // Moteur présent et complet ? Vérifié avant de dépenser les crédits des services d'IA.
+  const state = installed.status();
+  if (state.installing) throw new Error('Le moteur vidéo est en cours d’installation. Réessayez dans quelques minutes.');
+  if (!state.installed) throw new Error('Le moteur vidéo n’est pas installé : installez-le dans l’onglet « Moteur ».');
+  if (state.missing.length) throw new Error(`Il manque ${state.missing.join(', ')} : mettez le moteur à jour dans l’onglet « Moteur ».`);
+  const engineDir = installed.dir;
+  const work = prepareWorkspace(engineDir, path.join(dataDir, 'branding', 'watermark.png'));
+  const { videosCodeDir, rootPath, audioDir, publicDir } = work;
 
   // Thème : valeur de la requête > réglage en base > défaut
   const themeId = theme || getSetting('VIDEO_THEME') || 'cleardoc';
@@ -878,18 +895,17 @@ export async function generateVideoForDocument({ doc, getSetting, ai, script, se
 
   // Watermark : présence du fichier + position/taille en base
   const watermark = {
-    enabled: fs.existsSync(path.join(dataDir, 'branding', 'watermark.png')),
+    enabled: work.watermark,
     position: getSetting('VIDEO_WATERMARK_POSITION') || 'bottom-right',
     size: getSetting('VIDEO_WATERMARK_SIZE') || 'medium',
   };
 
-  // Vérification préalable : Remotion installé ?
-  if (!fs.existsSync(path.join(projectRoot, 'node_modules', 'remotion'))) {
-    throw new Error('Remotion n\'est pas installé. Installez-le depuis l\'interface avant de générer une vidéo.');
-  }
-
   const titre = doc.title || 'Document';
   const slug = `${slugify(titre)}_${slugify(String(doc.id)).slice(0, 8)}`;
+  const render = async (componentName) => {
+    await renderVideo({ componentName, engineDir, publicDir, output: path.join(dataDir, 'videos', `${slug}.mp4`), quality: videoQuality });
+    fs.rmSync(work.root, { recursive: true, force: true });
+  };
 
   send('fetch', `Document "${titre}" récupéré`, 10);
 
@@ -906,10 +922,6 @@ export async function generateVideoForDocument({ doc, getSetting, ai, script, se
     return reviewed;
   };
   if (videoEngine === 'studio') {
-    const missing = STUDIO_PACKAGES.filter(p => !fs.existsSync(path.join(projectRoot, 'node_modules', ...p.split('/'))));
-    if (missing.length) {
-      throw new Error(`Il manque ${missing.join(', ')} : cliquez sur « Mettre à jour Remotion » avant de générer.`);
-    }
     const flag = (v, key) => (v === undefined ? getSetting(key) !== '0' : Boolean(v));
     const scenes = await scenesFor(normalizeScenes);
     send('ai', `${scenes.length} scènes prêtes`, 35);
@@ -930,7 +942,7 @@ export async function generateVideoForDocument({ doc, getSetting, ai, script, se
     });
     updateRoot({ videosDir: videosCodeDir, rootPath });
     send('render', 'Rendu de la vidéo en cours (~2-4 min)...', 72);
-    await renderVideo({ componentName, slug, projectRoot, dataDir, quality: videoQuality });
+    await render(componentName);
     send('render', 'Vidéo rendue', 90);
     return { videoUrl: `/data/videos/${slug}.mp4`, slug };
   }
@@ -952,7 +964,7 @@ export async function generateVideoForDocument({ doc, getSetting, ai, script, se
 
   // Étape 4 — Render (asynchrone, ne bloque pas la boucle d'événements)
   send('render', 'Render vidéo en cours (~2-3 min)...', 75);
-  await renderVideo({ componentName, slug, projectRoot, dataDir, quality: videoQuality });
+  await render(componentName);
   send('render', 'Vidéo rendue', 90);
 
   const videoUrl = `/data/videos/${slug}.mp4`;
