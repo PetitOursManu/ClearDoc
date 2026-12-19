@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { NavLink, Navigate, Outlet, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, BookOpen, Map, Building2, Users, Palette, Video, KeyRound, History, LogOut, Menu, ExternalLink,
-  Loader2, Shield, Newspaper,
+  Loader2, Shield, Newspaper, DatabaseBackup,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
@@ -44,6 +44,7 @@ export const ADMIN_NAV: { title: string; items: NavItem[] }[] = [
       { to: '/admin/comptes', label: 'Comptes', icon: Users, full: true },
       { to: '/admin/kosmy-board', label: 'Kosmy Board', icon: KosmyBoardMark },
       { to: '/admin/journal', label: 'Journal de connexion', icon: History, full: true },
+      { to: '/admin/sauvegarde', label: 'Export et import', icon: DatabaseBackup, full: true },
       { to: '/admin/compte', label: 'Mon compte', icon: KeyRound },
     ],
   },

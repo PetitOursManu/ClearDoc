@@ -18,6 +18,7 @@ import { InteractivePayslip } from './pages/InteractivePayslip.tsx';
 import { Home } from './pages/Home.tsx';
 import { InfoPage } from './pages/InfoPage.tsx';
 import { AdminInfoBlocks } from './pages/admin/AdminInfoBlocks.tsx';
+import { BackupPage } from './pages/admin/BackupPage.tsx';
 import { AdminPdfManager } from './pages/AdminPdfManager.tsx';
 import { VideoGenerator } from './pages/admin/VideoGenerator.tsx';
 import { KosmyBoardSettings } from './pages/admin/KosmyBoardSettings.tsx';
@@ -58,6 +59,7 @@ createRoot(document.getElementById('root')!).render(
                 <Route path="comptes" element={<AccountsAdmin />} />
                 <Route path="site" element={<SiteSettingsPage />} />
                 <Route path="journal" element={<LoginJournal />} />
+                <Route path="sauvegarde" element={<BackupPage />} />
                 <Route path="video-generator" element={<VideoGenerator />} />
                 <Route path="kosmy-board" element={<KosmyBoardSettings />} />
                 <Route path="compte" element={<AccountSettings />} />

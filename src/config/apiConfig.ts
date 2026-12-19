@@ -840,3 +840,62 @@ export async function deleteInfoBlock(id: string): Promise<{ ok: boolean }> {
 export async function reorderInfoBlocks(structureId: string | null, ids: string[]): Promise<{ ok: boolean }> {
   return fetchForMutation(`${API_CONFIG.baseUrl}/api/info-blocks/reorder`, { method: 'POST', body: JSON.stringify({ structureId, ids }) });
 }
+
+// ============================================
+// EXPORT / IMPORT (comptes admin)
+// ============================================
+
+export interface ImportPreview {
+  importId: string;
+  exportedAt: string | null;
+  accounts: boolean;
+  secrets: boolean;
+  counts: Record<string, number>;
+  files: number;
+}
+
+export interface BackupFile { name: string; size: number; createdAt: string; }
+
+/** Adresse de téléchargement de l'export (lien direct : le navigateur garde le fichier). */
+export const exportUrl = (o: { accounts: boolean; secrets: boolean }) =>
+  `${API_CONFIG.baseUrl}/api/admin/export?accounts=${o.accounts ? 1 : 0}&secrets=${o.secrets ? 1 : 0}`;
+
+/** Envoie une archive et renvoie son résumé ; `onProgress` de 0 à 1. */
+export function uploadImportArchive(file: File, onProgress?: (p: number) => void): Promise<ImportPreview> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_CONFIG.baseUrl}/api/admin/import`);
+    xhr.withCredentials = true;
+    xhr.upload.onprogress = e => { if (e.lengthComputable) onProgress?.(e.loaded / e.total); };
+    xhr.onload = () => {
+      let data: { error?: string } & Partial<ImportPreview> = {};
+      try { data = JSON.parse(xhr.responseText); } catch { /* réponse vide */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data as ImportPreview);
+      else reject(new Error(data.error || `Envoi refusé (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error('Envoi interrompu'));
+    const form = new FormData();
+    form.append('archive', file);
+    xhr.send(form);
+  });
+}
+
+export async function applyImport(id: string): Promise<{ ok: boolean; imported: Record<string, number>; files: number; accountsReplaced: boolean; backup: string }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/import/${id}/apply`, { method: 'POST' });
+}
+
+export async function cancelImport(id: string): Promise<{ ok: boolean }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/import/${id}`, { method: 'DELETE' });
+}
+
+export async function getBackups(): Promise<{ backups: BackupFile[] }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/backups`, { method: 'GET' });
+}
+
+export async function createBackup(): Promise<{ ok: boolean; name: string }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/backups`, { method: 'POST' });
+}
+
+export async function deleteBackup(name: string): Promise<{ ok: boolean }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/backups/${encodeURIComponent(name)}`, { method: 'DELETE' });
+}

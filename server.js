@@ -21,6 +21,7 @@ import { createContentRouter, createUploadsGuard } from './server/routes/content
 import { createAccountsRouter } from './server/routes/accounts.js';
 import { createAdminRouter } from './server/routes/admin.js';
 import { createInfoRouter } from './server/routes/info.js';
+import { createBackupRouter } from './server/routes/backup.js';
 import { migrateInfoBlocks, createInfoBlocks } from './server/infoBlocks.js';
 import {
   securityHeaders, trustProxySetting, allowedCorsOrigins, migrateSanitizeDescriptions,
@@ -414,6 +415,18 @@ app.use(createAdminRouter({ db, actions: adminActions, sessions: auth.sessions, 
 
 app.use(createInfoRouter({
   db, blocks: createInfoBlocks(db), sessions: auth.sessions, access: structureAccess, requireAuth,
+}));
+
+// ============================================
+// ROUTES - EXPORT / IMPORT (comptes admin : server/routes/backup.js)
+// ============================================
+
+app.use(createBackupRouter({
+  db,
+  dataDir: DATA_DIR,
+  dirs: { uploads: UPLOADS_DIR, videos: VIDEOS_DIR, branding: BRANDING_DIR },
+  requireFullAdmin,
+  maxUploadMb: Number(process.env.IMPORT_MAX_MB) || 2048,
 }));
 
 // ============================================
