@@ -1,11 +1,17 @@
 import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+/** admin : tous les droits ; structure_admin : ses structures seulement (phase 2). */
+export type AdminRole = 'admin' | 'structure_admin';
+
 interface AuthState {
   isAdmin: boolean;
   username: string | null;
+  role: AdminRole | null;
   /** Restriction du compte (réglée depuis les utilisateurs de Kosmy Board). */
   canGenerateVideos: boolean;
+  /** Un compte créé par Kosmy Board n'a pas de mot de passe. */
+  hasPassword: boolean;
   loading: boolean;
 }
 
@@ -14,34 +20,44 @@ interface AuthContextType extends AuthState {
   logout: () => Promise<void>;
 }
 
+interface MeResponse {
+  ok?: boolean;
+  username?: string;
+  role?: AdminRole;
+  canGenerateVideos?: boolean;
+  hasPassword?: boolean;
+}
+
 const AuthContext = createContext<AuthContextType | null>(null);
 
-const SIGNED_OUT: AuthState = { isAdmin: false, username: null, canGenerateVideos: false, loading: false };
+const SIGNED_OUT: AuthState = {
+  isAdmin: false, username: null, role: null, canGenerateVideos: false, hasPassword: false, loading: false,
+};
+
+const signedIn = (me: MeResponse): AuthState => ({
+  isAdmin: true,
+  username: me.username ?? null,
+  role: me.role ?? 'admin',
+  canGenerateVideos: me.canGenerateVideos !== false,
+  hasPassword: me.hasPassword !== false,
+  loading: false,
+});
+
+const fetchMe = (): Promise<MeResponse | null> =>
+  fetch('/api/auth/me', { credentials: 'include' })
+    .then(res => (res.ok ? res.json() : null))
+    .catch(() => null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
-  const [state, setState] = useState<AuthState>({
-    isAdmin: false,
-    username: null,
-    canGenerateVideos: false,
-    loading: true,
-  });
+  const [state, setState] = useState<AuthState>({ ...SIGNED_OUT, loading: true });
 
-  // Vérification initiale du token au démarrage
+  // Vérification initiale de la session au démarrage
   useEffect(() => {
-    fetch('/api/auth/me', { credentials: 'include' })
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => {
-        if (data?.ok) {
-          setState({ isAdmin: true, username: data.username, canGenerateVideos: data.canGenerateVideos !== false, loading: false });
-        } else {
-          setState(SIGNED_OUT);
-        }
-      })
-      .catch(() => setState(SIGNED_OUT));
+    fetchMe().then(me => setState(me?.ok ? signedIn(me) : SIGNED_OUT));
   }, []);
 
-  // Vérification périodique de l'expiration du token (toutes les minutes)
+  // Vérification périodique de l'expiration de la session (toutes les minutes)
   useEffect(() => {
     if (!state.isAdmin) return;
 
@@ -71,11 +87,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erreur de connexion');
 
-    // Les droits du compte viennent de /api/auth/me.
-    const me = await fetch('/api/auth/me', { credentials: 'include' })
-      .then(r => (r.ok ? r.json() : null))
-      .catch(() => null);
-    setState({ isAdmin: true, username: data.username, canGenerateVideos: me?.canGenerateVideos !== false, loading: false });
+    // Le rôle et les droits du compte viennent de /api/auth/me.
+    const me = await fetchMe();
+    setState(signedIn({ username: data.username, ...(me || {}) }));
   };
 
   const logout = async () => {

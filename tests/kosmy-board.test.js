@@ -110,7 +110,7 @@ function startClearDoc() {
   return new Promise((resolve) => {
     const server = http.createServer(app).listen(0, '127.0.0.1', () => {
       const base = `http://127.0.0.1:${server.address().port}`;
-      resolve({ db, base, setSetting, close: () => new Promise((r) => server.close(r)) });
+      resolve({ db, base, setSetting, sessions, close: () => new Promise((r) => server.close(r)) });
     });
   });
 }
@@ -128,7 +128,11 @@ function cookiesFrom(res) {
 }
 
 const cookieHeader = (obj) => Object.entries(obj).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('; ');
-const sessionCookie = (username = 'admin') => jwt.sign({ username }, SECRET, { expiresIn: '1h' });
+/** Jeton d'une vraie session (en base) du compte ; jeton sans session si le compte n'existe pas. */
+const sessionCookie = (username = 'admin') => {
+  const account = app.db.prepare('SELECT * FROM admin_users WHERE username = ?').get(username);
+  return account ? app.sessions.issue(account) : jwt.sign({ sid: 'aucune', uid: username }, SECRET, { expiresIn: '1h' });
+};
 
 let board;
 let app;
@@ -265,7 +269,7 @@ describe('retour', () => {
     assert.equal(res.status, 303);
     assert.equal(res.headers.get('location'), `${app.base}/admin/video-generator`);
     const c = cookiesFrom(res);
-    assert.equal(jwt.verify(c.authToken.value, SECRET).username, 'admin');
+    assert.equal(app.sessions.read(c.authToken.value).username, 'admin');
     assert.match(c[FLOW_COOKIE].raw, /Expires=Thu, 01 Jan 1970/); // parcours consommé
     // client_secret_basic, code_verifier envoyé
     const req = board.tokenRequests.at(-1);

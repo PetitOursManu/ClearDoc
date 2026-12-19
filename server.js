@@ -13,8 +13,13 @@ import { generateVideoForDocument } from './services/videoGenerator.js';
 import { createKosmyBoardRouter, migrateKosmyBoard } from './server/kosmyBoard.js';
 import { createKosmyBoardAdminRouter, createJtiStore } from './server/kosmyBoardAdmin.js';
 import { createKosmyBoardUsersRouter } from './server/kosmyBoardUsers.js';
-import { migrateAccounts, createAdminSessions, checkPassword, canGenerateVideos } from './server/accounts.js';
+import { migrateAccounts, canGenerateVideos, isFullAdmin } from './server/accounts.js';
 import { createAdminActions, AdminActionError } from './server/adminActions.js';
+import { createAuth } from './server/auth.js';
+import {
+  securityHeaders, trustProxySetting, allowedCorsOrigins, migrateSanitizeDescriptions,
+  sanitizeRichHtml, sendServerError, GENERIC_SERVER_ERROR,
+} from './server/security.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,9 +29,17 @@ if (!JWT_SECRET) {
   console.error('ERREUR: JWT_SECRET non défini. Ajoutez JWT_SECRET=... dans le fichier .env');
   process.exit(1);
 }
+if (JWT_SECRET.length < 32) {
+  console.warn('ATTENTION: JWT_SECRET est trop court (moins de 32 caractères). Utilisez une longue chaîne aléatoire.');
+}
 
 const app = express();
 const PORT = process.env.PORT || 3001;
+
+// Adresse IP réelle derrière le proxy (Traefik de Coolify…) : indispensable pour
+// limiter les tentatives de connexion par visiteur et pour le cookie Secure.
+app.set('trust proxy', trustProxySetting());
+app.disable('x-powered-by');
 
 // ============================================
 // INITIALISATION DES DOSSIERS ET DE LA BASE
@@ -88,12 +101,6 @@ db.exec(`
     logged_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
-  CREATE TABLE IF NOT EXISTS login_attempts (
-    ip TEXT PRIMARY KEY,
-    count INTEGER NOT NULL DEFAULT 0,
-    blocked_until DATETIME
-  );
-
   CREATE TABLE IF NOT EXISTS payslip_zones (
     id TEXT PRIMARY KEY,
     document_id TEXT NOT NULL,
@@ -144,8 +151,15 @@ try {
 
 // Connexion par Kosmy Board : sub + émetteur du Board sur le compte admin (migration idempotente)
 migrateKosmyBoard(db);
-// Comptes : nom, e-mail, état (désactivé), version de session, restrictions (migration idempotente)
+// Comptes : nom, e-mail, état (désactivé), version de session, restrictions, rôle ;
+// sessions révocables et limitation des tentatives (migration idempotente)
 migrateAccounts(db);
+
+// Nettoyage unique du HTML des descriptions déjà enregistrées (original sauvegardé)
+const sanitizedCount = migrateSanitizeDescriptions(db);
+if (sanitizedCount > 0) {
+  console.log(`Descriptions nettoyées : ${sanitizedCount} (originaux dans documents_sanitize_backup)`);
+}
 
 // Valeurs par défaut de l'apparence des vidéos
 db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('VIDEO_THEME', 'cleardoc')").run();
@@ -208,29 +222,47 @@ const adminActions = createAdminActions({
   remotionDir: REMOTION_DIR,
 });
 
-/** Erreur prévue (introuvable, saisie refusée, conflit) : son statut et son message ; sinon 500. */
+/** Erreur prévue (introuvable, saisie refusée, conflit) : son statut et son message ; sinon 500 générique. */
 function sendActionError(res, err) {
   if (err instanceof AdminActionError) return res.status(err.status).json({ error: err.message });
-  res.status(500).json({ error: err.message });
+  sendServerError(res, err);
 }
+
+// ============================================
+// CONNEXION ADMIN — sessions, rôles, limitation des tentatives
+// ============================================
+
+// Sessions en base, partagées par le mot de passe et Kosmy Board. Le compte est relu
+// à chaque requête : un compte désactivé perd aussitôt ses sessions (server/accounts.js).
+const auth = createAuth({ db, jwtSecret: JWT_SECRET });
+const { requireAuth, requireFullAdmin, openAdminSession, readAdminSession } = auth;
 
 // ============================================
 // ADMIN DANS KOSMY BOARD (API appelée par le serveur du Board)
 // ============================================
 
+// En-têtes de sécurité sur toutes les réponses.
+app.use(securityHeaders());
+
 // Montés avant tout le reste : pas de CORS, pas de cookie de session, pas de
 // page de l'interface ; ces adresses répondent toujours en JSON. Les deux
 // protocoles partagent le même jeton du Board, donc les mêmes `jti` déjà reçus.
+// Seul un compte qui a tous les droits administre ClearDoc depuis le Board.
 const boardJtis = createJtiStore();
-app.use(createKosmyBoardAdminRouter({ db, getSetting, actions: adminActions, jtis: boardJtis }));
+app.use(createKosmyBoardAdminRouter({ db, getSetting, actions: adminActions, jtis: boardJtis, isAdmin: isFullAdmin }));
 // Utilisateurs gérés par Kosmy Board (kosmy.board-users.v1)
-app.use(createKosmyBoardUsersRouter({ db, getSetting, jtis: boardJtis }));
+app.use(createKosmyBoardUsersRouter({ db, getSetting, jtis: boardJtis, isAdmin: isFullAdmin }));
 
 // ============================================
 // MIDDLEWARE
 // ============================================
 
-app.use(cors({ origin: true, credentials: true }));
+// CORS : aucune autre origine par défaut (le site et l'API sont servis ensemble).
+// CORS_ORIGINS=https://a.example,https://b.example pour en autoriser d'autres.
+const corsOrigins = allowedCorsOrigins();
+if (corsOrigins.length > 0) {
+  app.use(cors({ origin: corsOrigins, credentials: true }));
+}
 app.use(express.json());
 app.use(cookieParser());
 
@@ -269,7 +301,7 @@ const upload = multer({
     if (/\.(jpeg|jpg|png|gif|webp|pdf)$/i.test(path.extname(file.originalname))) {
       return cb(null, true);
     }
-    cb(new Error('Seuls les fichiers images et PDF sont acceptés'));
+    cb(Object.assign(new Error('Seuls les fichiers images et PDF sont acceptés'), { clientMessage: 'Seuls les fichiers images et PDF sont acceptés' }));
   }
 });
 
@@ -286,7 +318,7 @@ const pdfUpload = multer({
     if (file.mimetype === 'application/pdf' || /\.pdf$/i.test(file.originalname)) {
       return cb(null, true);
     }
-    cb(new Error('Seuls les fichiers PDF sont acceptés'));
+    cb(Object.assign(new Error('Seuls les fichiers PDF sont acceptés'), { clientMessage: 'Seuls les fichiers PDF sont acceptés' }));
   }
 });
 
@@ -306,101 +338,10 @@ const watermarkUpload = multer({
 });
 
 // ============================================
-// AUTH - HELPERS
+// ROUTES - AUTH (connexion, déconnexion, session, mot de passe)
 // ============================================
 
-// Sessions (cookie JWT d'une heure), partagées par le mot de passe et Kosmy Board.
-// Le compte est relu à chaque requête : un compte désactivé perd aussitôt ses
-// sessions ouvertes (server/accounts.js).
-const adminSessions = createAdminSessions({ db, jwtSecret: JWT_SECRET });
-const requireAuth = adminSessions.requireAuth;
-const openAdminSession = adminSessions.open;
-const readAdminSession = adminSessions.read;
-
-function checkRateLimit(ip) {
-  const now = new Date().toISOString();
-  const attempt = db.prepare('SELECT * FROM login_attempts WHERE ip = ?').get(ip);
-
-  if (attempt?.blocked_until) {
-    if (attempt.blocked_until > now) {
-      return { blocked: true };
-    }
-    // Blocage expiré : réinitialiser
-    db.prepare('UPDATE login_attempts SET count = 0, blocked_until = NULL WHERE ip = ?').run(ip);
-  }
-  return { blocked: false };
-}
-
-function recordFailedAttempt(ip) {
-  const existing = db.prepare('SELECT * FROM login_attempts WHERE ip = ?').get(ip);
-
-  if (!existing) {
-    db.prepare('INSERT INTO login_attempts (ip, count) VALUES (?, 1)').run(ip);
-  } else {
-    const newCount = (existing.count || 0) + 1;
-    if (newCount >= 5) {
-      const blockedUntil = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-      db.prepare('UPDATE login_attempts SET count = ?, blocked_until = ? WHERE ip = ?')
-        .run(newCount, blockedUntil, ip);
-    } else {
-      db.prepare('UPDATE login_attempts SET count = ? WHERE ip = ?').run(newCount, ip);
-    }
-  }
-}
-
-function resetAttempts(ip) {
-  db.prepare('DELETE FROM login_attempts WHERE ip = ?').run(ip);
-}
-
-// ============================================
-// ROUTES - AUTH
-// ============================================
-
-app.post('/api/auth/login', async (req, res) => {
-  const ip = req.ip || req.socket.remoteAddress;
-
-  if (checkRateLimit(ip).blocked) {
-    return res.status(429).json({ error: 'Trop de tentatives. Réessayez dans 15 minutes.' });
-  }
-
-  const { username, password } = req.body;
-  if (!username || !password) {
-    return res.status(400).json({ error: 'Identifiant et mot de passe requis' });
-  }
-
-  try {
-    // Un compte créé par Kosmy Board n'a pas de mot de passe : il se connecte par le Board.
-    const { account: admin, error } = await checkPassword(db, username, password);
-
-    if (error === 'disabled') {
-      db.prepare('INSERT INTO login_logs (username, success, ip) VALUES (?, 0, ?)').run(username, ip);
-      return res.status(403).json({ error: 'Ce compte est désactivé.' });
-    }
-    if (!admin) {
-      recordFailedAttempt(ip);
-      db.prepare('INSERT INTO login_logs (username, success, ip) VALUES (?, 0, ?)').run(username, ip);
-      return res.status(401).json({ error: 'Identifiant ou mot de passe incorrect' });
-    }
-
-    resetAttempts(ip);
-    db.prepare('INSERT INTO login_logs (username, success, ip) VALUES (?, 1, ?)').run(username, ip);
-
-    openAdminSession(res, admin);
-
-    res.json({ ok: true, username: admin.username });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-app.post('/api/auth/logout', (_req, res) => {
-  res.clearCookie('authToken');
-  res.json({ ok: true });
-});
-
-app.get('/api/auth/me', requireAuth, (req, res) => {
-  res.json({ ok: true, username: req.account.username, canGenerateVideos: canGenerateVideos(req.account) });
-});
+app.use(auth.createAuthRouter());
 
 // ============================================
 // ROUTES - CONNEXION PAR KOSMY BOARD (OpenID Connect)
@@ -415,10 +356,8 @@ app.use(createKosmyBoardRouter({
   openAdminSession,
   readAdminSession,
   requireAuth,
-  onLogin: (req, username, success) => {
-    const ip = req.ip || req.socket.remoteAddress;
-    db.prepare('INSERT INTO login_logs (username, success, ip) VALUES (?, ?, ?)').run(username, success ? 1 : 0, ip);
-  },
+  requireFullAdmin,
+  onLogin: auth.logLogin,
 }));
 
 // ============================================
@@ -441,7 +380,7 @@ app.get('/api/documents/:id', (req, res) => {
   }
 });
 
-app.post('/api/documents', requireAuth, (req, res) => {
+app.post('/api/documents', requireFullAdmin, (req, res) => {
   try {
     res.status(201).json({ _fromServer: true, ...adminActions.createDocument(req.body) });
   } catch (err) {
@@ -449,7 +388,7 @@ app.post('/api/documents', requireAuth, (req, res) => {
   }
 });
 
-app.put('/api/documents/:id', requireAuth, (req, res) => {
+app.put('/api/documents/:id', requireFullAdmin, (req, res) => {
   try {
     res.json({ _fromServer: true, ...adminActions.updateDocument(req.params.id, req.body) });
   } catch (err) {
@@ -457,7 +396,7 @@ app.put('/api/documents/:id', requireAuth, (req, res) => {
   }
 });
 
-app.delete('/api/documents/:id', requireAuth, (req, res) => {
+app.delete('/api/documents/:id', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.deleteDocument(req.params.id));
   } catch (err) {
@@ -469,13 +408,13 @@ app.delete('/api/documents/:id', requireAuth, (req, res) => {
 // ROUTES - UPLOAD (protégé)
 // ============================================
 
-app.post('/api/upload', requireAuth, upload.single('image'), (req, res) => {
+app.post('/api/upload', requireFullAdmin, upload.single('image'), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
     const imageUrl = `/uploads/${req.file.filename}`;
     res.json({ _fromServer: true, imageUrl, filename: req.file.filename });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, err);
   }
 });
 
@@ -491,7 +430,7 @@ app.get('/api/categories', (_req, res) => {
   }
 });
 
-app.put('/api/categories', requireAuth, (req, res) => {
+app.put('/api/categories', requireFullAdmin, (req, res) => {
   try {
     const { categories } = req.body;
     if (!Array.isArray(categories)) {
@@ -507,11 +446,11 @@ app.put('/api/categories', requireAuth, (req, res) => {
     const updated = db.prepare('SELECT * FROM categories ORDER BY id').all();
     res.json({ _fromServer: true, categories: updated });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, err);
   }
 });
 
-app.post('/api/categories', requireAuth, (req, res) => {
+app.post('/api/categories', requireFullAdmin, (req, res) => {
   try {
     res.status(201).json({ _fromServer: true, ...adminActions.createCategory(req.body.title) });
   } catch (err) {
@@ -519,7 +458,7 @@ app.post('/api/categories', requireAuth, (req, res) => {
   }
 });
 
-app.delete('/api/categories/:id', requireAuth, (req, res) => {
+app.delete('/api/categories/:id', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.deleteCategory(req.params.id));
   } catch (err) {
@@ -527,7 +466,7 @@ app.delete('/api/categories/:id', requireAuth, (req, res) => {
   }
 });
 
-app.patch('/api/categories/:id', requireAuth, (req, res) => {
+app.patch('/api/categories/:id', requireFullAdmin, (req, res) => {
   try {
     res.json({ _fromServer: true, ...adminActions.renameCategory(req.params.id, req.body.title) });
   } catch (err) {
@@ -544,25 +483,25 @@ app.get('/api/descriptions', (_req, res) => {
     const descriptions = db.prepare('SELECT * FROM descriptions ORDER BY id').all();
     res.json({ _fromServer: true, descriptions });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, err);
   }
 });
 
-app.post('/api/descriptions', requireAuth, (req, res) => {
+app.post('/api/descriptions', requireFullAdmin, (req, res) => {
   try {
     const { id, title, description } = req.body;
     const descId = id || uuidv4();
     db.prepare('INSERT INTO descriptions (id, title, description) VALUES (?, ?, ?)').run(
-      descId, title || '', description || ''
+      descId, title || '', sanitizeRichHtml(description || '')
     );
     const created = db.prepare('SELECT * FROM descriptions WHERE id = ?').get(descId);
     res.status(201).json({ _fromServer: true, ...created });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, err);
   }
 });
 
-app.put('/api/descriptions/:id', requireAuth, (req, res) => {
+app.put('/api/descriptions/:id', requireFullAdmin, (req, res) => {
   try {
     const existing = db.prepare('SELECT * FROM descriptions WHERE id = ?').get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Description non trouvée' });
@@ -570,25 +509,25 @@ app.put('/api/descriptions/:id', requireAuth, (req, res) => {
     const { title, description } = req.body;
     db.prepare('UPDATE descriptions SET title = ?, description = ? WHERE id = ?').run(
       title !== undefined ? title : existing.title,
-      description !== undefined ? description : existing.description,
+      description !== undefined ? sanitizeRichHtml(description) : existing.description,
       req.params.id
     );
 
     const updated = db.prepare('SELECT * FROM descriptions WHERE id = ?').get(req.params.id);
     res.json({ _fromServer: true, ...updated });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, err);
   }
 });
 
-app.delete('/api/descriptions/:id', requireAuth, (req, res) => {
+app.delete('/api/descriptions/:id', requireFullAdmin, (req, res) => {
   try {
     const existing = db.prepare('SELECT * FROM descriptions WHERE id = ?').get(req.params.id);
     if (!existing) return res.status(404).json({ error: 'Description non trouvée' });
     db.prepare('DELETE FROM descriptions WHERE id = ?').run(req.params.id);
     res.json({ ok: true, id: req.params.id });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, err);
   }
 });
 
@@ -604,7 +543,7 @@ app.get('/api/payslip-zones', (_req, res) => {
   }
 });
 
-app.post('/api/payslip-zones', requireAuth, (req, res) => {
+app.post('/api/payslip-zones', requireFullAdmin, (req, res) => {
   try {
     res.status(201).json({ _fromServer: true, ...adminActions.createZone(req.body) });
   } catch (err) {
@@ -612,7 +551,7 @@ app.post('/api/payslip-zones', requireAuth, (req, res) => {
   }
 });
 
-app.put('/api/payslip-zones/:id', requireAuth, (req, res) => {
+app.put('/api/payslip-zones/:id', requireFullAdmin, (req, res) => {
   try {
     res.json({ _fromServer: true, ...adminActions.updateZone(req.params.id, req.body) });
   } catch (err) {
@@ -620,7 +559,7 @@ app.put('/api/payslip-zones/:id', requireAuth, (req, res) => {
   }
 });
 
-app.delete('/api/payslip-zones/:id', requireAuth, (req, res) => {
+app.delete('/api/payslip-zones/:id', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.deleteZone(req.params.id));
   } catch (err) {
@@ -640,14 +579,14 @@ app.get('/api/payslip-settings', (_req, res) => {
   }
 });
 
-app.post('/api/payslip-settings/image', requireAuth, upload.single('image'), (req, res) => {
+app.post('/api/payslip-settings/image', requireFullAdmin, upload.single('image'), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
     const imageUrl = `/uploads/${req.file.filename}`;
     db.prepare("INSERT OR REPLACE INTO payslip_settings (key, value) VALUES ('model_image_path', ?)").run(imageUrl);
     res.json({ _fromServer: true, model_image_path: imageUrl });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, err);
   }
 });
 
@@ -663,7 +602,7 @@ app.get('/api/companies', (_req, res) => {
   }
 });
 
-app.post('/api/companies', requireAuth, (req, res) => {
+app.post('/api/companies', requireFullAdmin, (req, res) => {
   try {
     res.status(201).json({ _fromServer: true, ...adminActions.createCompany(req.body.name) });
   } catch (err) {
@@ -671,7 +610,7 @@ app.post('/api/companies', requireAuth, (req, res) => {
   }
 });
 
-app.patch('/api/companies/:id', requireAuth, (req, res) => {
+app.patch('/api/companies/:id', requireFullAdmin, (req, res) => {
   try {
     res.json({ _fromServer: true, ...adminActions.renameCompany(req.params.id, req.body.name) });
   } catch (err) {
@@ -679,7 +618,7 @@ app.patch('/api/companies/:id', requireAuth, (req, res) => {
   }
 });
 
-app.delete('/api/companies/:id', requireAuth, (req, res) => {
+app.delete('/api/companies/:id', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.deleteCompany(req.params.id));
   } catch (err) {
@@ -699,7 +638,7 @@ app.get('/api/pdf-files', (req, res) => {
   }
 });
 
-app.post('/api/pdf-files/upload', requireAuth, pdfUpload.single('pdf'), (req, res) => {
+app.post('/api/pdf-files/upload', requireFullAdmin, pdfUpload.single('pdf'), (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
     const { name } = req.body;
@@ -710,11 +649,11 @@ app.post('/api/pdf-files/upload', requireAuth, pdfUpload.single('pdf'), (req, re
     const created = db.prepare('SELECT * FROM pdf_files WHERE id = ?').get(id);
     res.status(201).json({ _fromServer: true, ...created });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    sendServerError(res, err);
   }
 });
 
-app.delete('/api/pdf-files/:id', requireAuth, (req, res) => {
+app.delete('/api/pdf-files/:id', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.deletePdfFile(req.params.id));
   } catch (err) {
@@ -726,7 +665,7 @@ app.delete('/api/pdf-files/:id', requireAuth, (req, res) => {
 // ROUTES - COMPANY-PDF ASSIGNMENTS
 // ============================================
 
-app.get('/api/company-pdfs', requireAuth, (_req, res) => {
+app.get('/api/company-pdfs', requireFullAdmin, (_req, res) => {
   try {
     res.json({ _fromServer: true, assignments: adminActions.listAssignments() });
   } catch (err) {
@@ -734,7 +673,7 @@ app.get('/api/company-pdfs', requireAuth, (_req, res) => {
   }
 });
 
-app.post('/api/company-pdfs', requireAuth, (req, res) => {
+app.post('/api/company-pdfs', requireFullAdmin, (req, res) => {
   try {
     const { company_id, pdf_id } = req.body;
     res.status(201).json(adminActions.assignPdf(company_id, pdf_id));
@@ -743,7 +682,7 @@ app.post('/api/company-pdfs', requireAuth, (req, res) => {
   }
 });
 
-app.delete('/api/company-pdfs/:company_id/:pdf_id', requireAuth, (req, res) => {
+app.delete('/api/company-pdfs/:company_id/:pdf_id', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.unassignPdf(req.params.company_id, req.params.pdf_id));
   } catch (err) {
@@ -774,12 +713,12 @@ function sseWrite(res, payload) {
 }
 
 // --- Statut Remotion ---
-app.get('/api/admin/remotion/status', requireAuth, (_req, res) => {
+app.get('/api/admin/remotion/status', requireFullAdmin, (_req, res) => {
   res.json(adminActions.remotionStatus());
 });
 
 // --- Installation Remotion (SSE) ---
-app.post('/api/admin/remotion/install', requireAuth, (_req, res) => {
+app.post('/api/admin/remotion/install', requireFullAdmin, (_req, res) => {
   openSse(res);
   const send = (msg) => sseWrite(res, { log: msg });
 
@@ -814,24 +753,24 @@ app.post('/api/admin/remotion/install', requireAuth, (_req, res) => {
 });
 
 // --- Désinstallation Remotion ---
-app.post('/api/admin/remotion/uninstall', requireAuth, (_req, res) => {
+app.post('/api/admin/remotion/uninstall', requireFullAdmin, (_req, res) => {
   try {
     execSync('npm uninstall remotion @remotion/cli', { cwd: __dirname });
     fs.rmSync(VIDEOS_CODE_DIR, { recursive: true, force: true });
     fs.rmSync(ROOT_TSX_PATH, { force: true });
     res.json({ success: true });
   } catch (e) {
-    res.status(500).json({ error: e.message });
+    sendServerError(res, e);
   }
 });
 
 // --- Lecture des paramètres (clés masquées) ---
-app.get('/api/admin/settings', requireAuth, (_req, res) => {
+app.get('/api/admin/settings', requireFullAdmin, (_req, res) => {
   res.json(adminActions.readMaskedSettings());
 });
 
 // --- Enregistrement des paramètres ---
-app.post('/api/admin/settings', requireAuth, (req, res) => {
+app.post('/api/admin/settings', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.saveSettings(req.body));
   } catch (e) {
@@ -840,12 +779,12 @@ app.post('/api/admin/settings', requireAuth, (req, res) => {
 });
 
 // --- Watermark : statut ---
-app.get('/api/admin/video-watermark', requireAuth, (_req, res) => {
+app.get('/api/admin/video-watermark', requireFullAdmin, (_req, res) => {
   res.json(adminActions.watermarkStatus());
 });
 
 // --- Watermark : upload (PNG) ---
-app.post('/api/admin/video-watermark', requireAuth, (req, res) => {
+app.post('/api/admin/video-watermark', requireFullAdmin, (req, res) => {
   watermarkUpload.single('watermark')(req, res, (err) => {
     if (err) return res.status(400).json({ error: err.message });
     if (!req.file) return res.status(400).json({ error: 'Aucun fichier reçu' });
@@ -854,7 +793,7 @@ app.post('/api/admin/video-watermark', requireAuth, (req, res) => {
 });
 
 // --- Watermark : suppression ---
-app.delete('/api/admin/video-watermark', requireAuth, (_req, res) => {
+app.delete('/api/admin/video-watermark', requireFullAdmin, (_req, res) => {
   try {
     res.json(adminActions.deleteWatermark());
   } catch (e) {
@@ -863,7 +802,7 @@ app.delete('/api/admin/video-watermark', requireAuth, (_req, res) => {
 });
 
 // --- Liste des documents possédant une vidéo ---
-app.get('/api/admin/videos', requireAuth, (_req, res) => {
+app.get('/api/admin/videos', requireFullAdmin, (_req, res) => {
   try {
     res.json({ videos: adminActions.listVideos() });
   } catch (e) {
@@ -872,7 +811,7 @@ app.get('/api/admin/videos', requireAuth, (_req, res) => {
 });
 
 // --- Dernière vidéo générée mais non encore validée ---
-app.get('/api/admin/videos/pending', requireAuth, (_req, res) => {
+app.get('/api/admin/videos/pending', requireFullAdmin, (_req, res) => {
   try {
     res.json({ pending: adminActions.getPendingVideo() });
   } catch (e) {
@@ -881,7 +820,7 @@ app.get('/api/admin/videos/pending', requireAuth, (_req, res) => {
 });
 
 // --- Génération d'une vidéo (SSE) ---
-app.post('/api/admin/videos/generate/:documentId', requireAuth, async (req, res) => {
+app.post('/api/admin/videos/generate/:documentId', requireFullAdmin, async (req, res) => {
   openSse(res);
   const send = (step, message, progress) => sseWrite(res, { step, message, progress });
 
@@ -936,7 +875,7 @@ app.post('/api/admin/videos/generate/:documentId', requireAuth, async (req, res)
 });
 
 // --- Validation/publication d'une vidéo sur la fiche ---
-app.post('/api/admin/videos/publish/:documentId', requireAuth, (req, res) => {
+app.post('/api/admin/videos/publish/:documentId', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.publishVideo(req.params.documentId, (req.body || {}).videoUrl));
   } catch (e) {
@@ -945,7 +884,7 @@ app.post('/api/admin/videos/publish/:documentId', requireAuth, (req, res) => {
 });
 
 // --- Rejet d'une vidéo générée mais non publiée ---
-app.post('/api/admin/videos/discard', requireAuth, (req, res) => {
+app.post('/api/admin/videos/discard', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.discardVideo((req.body || {}).videoUrl));
   } catch (e) {
@@ -954,7 +893,7 @@ app.post('/api/admin/videos/discard', requireAuth, (req, res) => {
 });
 
 // --- Suppression d'une vidéo ---
-app.delete('/api/admin/videos/:documentId', requireAuth, (req, res) => {
+app.delete('/api/admin/videos/:documentId', requireFullAdmin, (req, res) => {
   try {
     res.json(adminActions.deleteVideo(req.params.documentId));
   } catch (e) {
@@ -971,6 +910,22 @@ if (fs.existsSync(DIST_DIR)) {
     res.sendFile(path.join(DIST_DIR, 'index.html'));
   });
 }
+
+// ============================================
+// ERREURS — fichier refusé (multer) : 400 avec le message ; le reste : 500 générique
+// ============================================
+
+app.use((err, _req, res, _next) => {
+  if (err instanceof multer.MulterError) {
+    const message = err.code === 'LIMIT_FILE_SIZE' ? 'Fichier trop volumineux' : 'Envoi de fichier refusé';
+    return res.status(400).json({ error: message });
+  }
+  if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'Contenu trop volumineux' });
+  if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON invalide' });
+  if (err?.clientMessage) return res.status(400).json({ error: err.clientMessage });
+  console.error('[server]', err);
+  if (!res.headersSent) res.status(500).json({ error: GENERIC_SERVER_ERROR });
+});
 
 // ============================================
 // DÉMARRAGE

@@ -11,16 +11,34 @@
  *     crédits des API d'IA et de voix de l'instance.
  * Un compte créé par Kosmy Board n'a pas de mot de passe : on s'y connecte par le Board.
  *
- * Les sessions portent la version de session du compte (`sv`) : la désactivation
- * l'augmente, ce qui ferme toutes les sessions ouvertes, même après une réactivation.
+ * Rôle d'un compte (colonne `role`) : `admin` (tous les droits) ; `structure_admin`
+ * (ses structures seulement) arrive avec la phase 2.
+ *
+ * Sessions enregistrées en base (`admin_sessions`) : la déconnexion coupe vraiment
+ * la session, un changement de mot de passe coupe toutes les autres. Chaque session
+ * garde la version de session du compte (`sv`) : la désactivation l'augmente, ce
+ * qui ferme toutes les sessions ouvertes, même après une réactivation.
+ * Inactivité : 1 h. Durée maximale : 12 h.
  */
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 
 export const SESSION_COOKIE = 'authToken';
-const SESSION_TTL = '1h';
-const SESSION_MAX_AGE_MS = 60 * 60 * 1000;
+export const SESSION_IDLE_MS = 60 * 60 * 1000;
+export const SESSION_MAX_MS = 12 * 60 * 60 * 1000;
+/** Une session active n'est prolongée qu'au plus une fois par période (moins d'écritures). */
+const SESSION_RENEW_AFTER_MS = 5 * 60 * 1000;
+
+/** Rôles enregistrés sur les comptes (colonne `role`). */
+export const ACCOUNT_ROLES = Object.freeze({
+  /** Tous les droits sur ClearDoc. */
+  ADMIN: 'admin',
+  /** Ses structures seulement (phase 2). */
+  STRUCTURE_ADMIN: 'structure_admin',
+});
+
+export const BCRYPT_COST = 12;
 
 /* ============================================================
  * Base de données
@@ -38,67 +56,177 @@ export function migrateAccounts(db) {
   add('disabled', 'INTEGER NOT NULL DEFAULT 0');
   add('session_version', 'INTEGER NOT NULL DEFAULT 0');
   add('can_generate_videos', 'INTEGER NOT NULL DEFAULT 1');
+  // Les comptes d'avant les rôles ont tous les droits.
+  add('role', `TEXT NOT NULL DEFAULT '${ACCOUNT_ROLES.ADMIN}'`);
+  add('password_changed_at', 'DATETIME DEFAULT NULL');
+  db.prepare("UPDATE admin_users SET role = ? WHERE role = 'owner'").run(ACCOUNT_ROLES.ADMIN);
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      id TEXT PRIMARY KEY,
+      admin_id TEXT NOT NULL,
+      session_version INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      ip TEXT,
+      user_agent TEXT
+    );
+    CREATE INDEX IF NOT EXISTS admin_sessions_admin ON admin_sessions (admin_id);
+    CREATE TABLE IF NOT EXISTS login_throttle (
+      key TEXT PRIMARY KEY,
+      count INTEGER NOT NULL DEFAULT 0,
+      first_at INTEGER NOT NULL,
+      blocked_until INTEGER
+    );
+    DROP TABLE IF EXISTS login_attempts;
+  `);
+  const sessionCols = db.prepare('PRAGMA table_info(admin_sessions)').all().map((c) => c.name);
+  if (!sessionCols.includes('session_version')) {
+    db.exec('ALTER TABLE admin_sessions ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0');
+  }
 }
 
 export const isActive = (account) => Boolean(account) && !account.disabled;
 /** Un compte créé par Kosmy Board n'a pas de mot de passe (hash vide). */
 export const hasPassword = (account) => Boolean(account?.password_hash);
 export const canGenerateVideos = (account) => isActive(account) && account.can_generate_videos !== 0;
+/** Tous les droits : compte actif de rôle `admin`. */
+export const isFullAdmin = (account) => isActive(account) && roleOf(account) === ACCOUNT_ROLES.ADMIN;
 
 /* ============================================================
- * Sessions (cookie JWT d'une heure)
+ * Sessions (en base, cookie httpOnly SameSite=Strict)
  * ============================================================ */
 
 /**
  * @param {object} o
  * @param {import('better-sqlite3').Database} o.db
  * @param {string} o.jwtSecret
- * @param {boolean} [o.secure]  cookie Secure (production)
+ * @param {boolean} [o.secure]  cookie Secure même sans HTTPS détecté (production)
+ * @param {() => number} [o.now]
  */
-export function createAdminSessions({ db, jwtSecret, secure = process.env.NODE_ENV === 'production' }) {
-  const byUsername = (username) => db.prepare('SELECT * FROM admin_users WHERE username = ?').get(username);
+export function createAdminSessions({ db, jwtSecret, secure = process.env.NODE_ENV === 'production', now = Date.now }) {
+  const cookieOptions = (req, maxAge) => ({
+    httpOnly: true,
+    secure: secure || Boolean(req?.secure),
+    sameSite: 'strict',
+    path: '/',
+    ...(maxAge !== undefined ? { maxAge } : {}),
+  });
 
-  /** Ouvre la session (mot de passe ou Kosmy Board). */
+  function prune(t) {
+    db.prepare('DELETE FROM admin_sessions WHERE expires_at <= ? OR created_at <= ?').run(t, t - SESSION_MAX_MS);
+  }
+
+  /** Enregistre une session et renvoie son jeton (sans poser de cookie). */
+  function issue(account, req) {
+    const t = now();
+    prune(t);
+    const sid = crypto.randomBytes(24).toString('base64url');
+    db.prepare(`INSERT INTO admin_sessions (id, admin_id, session_version, created_at, last_seen_at, expires_at, ip, user_agent)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(sid, account.id, account.session_version || 0, t, t, t + SESSION_IDLE_MS,
+        req?.ip || req?.socket?.remoteAddress || null, String(req?.get?.('user-agent') || '').slice(0, 200) || null);
+    return jwt.sign({ sid, uid: account.id }, jwtSecret, { algorithm: 'HS256', expiresIn: Math.floor(SESSION_MAX_MS / 1000) });
+  }
+
+  /** Ouvre la session (mot de passe ou Kosmy Board) et pose le cookie. */
   function open(res, account) {
-    const token = jwt.sign({ username: account.username, sv: account.session_version || 0 }, jwtSecret, { expiresIn: SESSION_TTL });
-    res.cookie(SESSION_COOKIE, token, { httpOnly: true, secure, sameSite: 'strict', maxAge: SESSION_MAX_AGE_MS });
+    res.cookie(SESSION_COOKIE, issue(account, res.req), cookieOptions(res.req, SESSION_IDLE_MS));
   }
 
   /**
-   * Le compte de la session, relu en base à chaque requête : null si le cookie
-   * est absent, invalide ou expiré, si le compte n'existe plus ou est désactivé,
-   * ou si la session a été fermée depuis (version de session changée).
+   * La session valide désignée par le jeton, avec son compte relu en base ; null si
+   * le jeton est absent, invalide, si la session est fermée ou expirée, si le compte
+   * n'existe plus ou est désactivé, ou si sa version de session a changé.
    */
-  function read(token) {
-    if (!token) return null;
-    let decoded;
+  function find(token) {
+    if (!token || typeof token !== 'string') return null;
+    let payload;
     try {
-      decoded = jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
+      payload = jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
     } catch {
       return null;
     }
-    if (typeof decoded?.username !== 'string') return null;
-    const account = byUsername(decoded.username);
-    if (!isActive(account)) return null;
-    if ((decoded.sv ?? 0) !== (account.session_version || 0)) return null;
-    return { username: account.username, account };
+    if (typeof payload?.sid !== 'string' || typeof payload?.uid !== 'string') return null;
+    const session = db.prepare('SELECT * FROM admin_sessions WHERE id = ? AND admin_id = ?').get(payload.sid, payload.uid);
+    if (!session) return null;
+    const t = now();
+    const account = db.prepare('SELECT * FROM admin_users WHERE id = ?').get(session.admin_id);
+    if (session.expires_at <= t || session.created_at + SESSION_MAX_MS <= t || !isActive(account)
+        || session.session_version !== (account.session_version || 0)) {
+      db.prepare('DELETE FROM admin_sessions WHERE id = ?').run(session.id);
+      return null;
+    }
+    return { token, session, account };
+  }
+
+  const describe = ({ session, account }) => ({
+    id: account.id, username: account.username, role: roleOf(account), sid: session.id, account,
+  });
+
+  /** Lecture seule (aucune prolongation) : { id, username, role, sid, account } ou null. */
+  function read(token) {
+    const found = find(token);
+    return found ? describe(found) : null;
+  }
+
+  /** Prolonge une session active et renouvelle son cookie. */
+  function touch(req, res, { token, session }) {
+    const t = now();
+    if (t - session.last_seen_at < SESSION_RENEW_AFTER_MS) return;
+    const expiresAt = Math.min(t + SESSION_IDLE_MS, session.created_at + SESSION_MAX_MS);
+    db.prepare('UPDATE admin_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?').run(t, expiresAt, session.id);
+    res.cookie(SESSION_COOKIE, token, cookieOptions(req, expiresAt - t));
+  }
+
+  function clearCookie(req, res) {
+    res.clearCookie(SESSION_COOKIE, cookieOptions(req));
   }
 
   function requireAuth(req, res, next) {
-    const token = req.cookies?.[SESSION_COOKIE];
-    if (!token) return res.status(401).json({ error: 'Non authentifié' });
-    const session = read(token);
-    if (!session) {
-      res.clearCookie(SESSION_COOKIE);
-      return res.status(401).json({ error: 'Token invalide ou expiré' });
+    const found = find(req.cookies?.[SESSION_COOKIE]);
+    if (!found) {
+      clearCookie(req, res);
+      return res.status(401).json({ error: 'Non authentifié' });
     }
-    req.admin = { username: session.username };
-    req.account = session.account;
+    touch(req, res, found);
+    const { account, ...admin } = describe(found);
+    req.admin = admin;
+    req.account = account;
     next();
   }
 
-  return { open, read, requireAuth };
+  /** Session d'un compte qui a tous les droits (rôle admin). */
+  function requireFullAdmin(req, res, next) {
+    requireAuth(req, res, () => {
+      if (!isFullAdmin(req.account)) {
+        return res.status(403).json({ error: 'Réservé aux administrateurs principaux' });
+      }
+      next();
+    });
+  }
+
+  /** Ferme la session désignée par ce jeton. */
+  function close(token) {
+    const found = find(token);
+    if (found) db.prepare('DELETE FROM admin_sessions WHERE id = ?').run(found.session.id);
+  }
+
+  /** Ferme toutes les sessions d'un compte (sauf `exceptSid`). */
+  function closeAll(accountId, exceptSid = null) {
+    db.prepare('DELETE FROM admin_sessions WHERE admin_id = ? AND id IS NOT ?').run(accountId, exceptSid);
+  }
+
+  return { open, issue, read, requireAuth, requireFullAdmin, close, closeAll, clearCookie };
 }
+
+/** Hash de comparaison quand le compte n'a pas de mot de passe : même temps de réponse. */
+let dummyHash = null;
+const getDummyHash = () => {
+  dummyHash ||= bcrypt.hashSync(crypto.randomBytes(18).toString('base64'), BCRYPT_COST);
+  return dummyHash;
+};
 
 /**
  * Connexion par mot de passe. { account } si elle réussit ; sinon
@@ -107,14 +235,15 @@ export function createAdminSessions({ db, jwtSecret, secure = process.env.NODE_E
  */
 export async function checkPassword(db, username, password) {
   const account = db.prepare('SELECT * FROM admin_users WHERE username = ?').get(username);
-  if (!account || !hasPassword(account)) return { error: 'invalid' };
+  const usable = Boolean(account) && hasPassword(account);
   let ok = false;
   try {
-    ok = await bcrypt.compare(String(password), account.password_hash);
+    // Toujours une comparaison bcrypt, même sans compte : même temps de réponse.
+    ok = await bcrypt.compare(String(password), usable ? account.password_hash : getDummyHash());
   } catch {
     ok = false;
   }
-  if (!ok) return { error: 'invalid' };
+  if (!usable || !ok) return { error: 'invalid' };
   if (!isActive(account)) return { error: 'disabled' };
   return { account };
 }
@@ -128,8 +257,8 @@ export const ROLES = [{ value: 'admin', admin: true }];
 export const DEFAULT_ROLE = 'admin';
 const ADMIN_ROLES = new Set(ROLES.filter((r) => r.admin).map((r) => r.value));
 
-/** Le rôle d'un compte parmi ROLES (null s'il n'en a aucun). */
-export const roleOf = () => 'admin';
+/** Le rôle d'un compte (colonne `role`, `admin` par défaut). */
+export const roleOf = (account) => account?.role || DEFAULT_ROLE;
 
 /** Les restrictions qu'applique ClearDoc, avec leur colonne et leur valeur par défaut. */
 export const FIELDS = [
@@ -272,8 +401,8 @@ export function provisionBoardAccount(db, { issuer, sub, body, me = null, atLogi
     if (losesAdmin && activeAdminCount(db) <= 1) throw new AccountError(409, 'conflict', 'lastAdmin');
 
     const reactivated = Boolean(account.disabled);
-    const sets = ['display_name = ?', 'email = ?', 'locale = ?', 'disabled = 0'];
-    const params = [name ?? account.display_name, email ?? account.email, locale ?? account.locale];
+    const sets = ['display_name = ?', 'email = ?', 'locale = ?', 'disabled = 0', 'role = ?'];
+    const params = [name ?? account.display_name, email ?? account.email, locale ?? account.locale, body.role];
     for (const f of FIELDS) {
       sets.push(`${f.column} = ?`);
       params.push(f.type === 'checkbox' ? (values[f.name] ? 1 : 0) : values[f.name]);

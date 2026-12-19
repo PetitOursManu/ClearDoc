@@ -56,6 +56,11 @@ VITE_API_URL=           # Leave empty in production (same server)
 VITE_API_TIMEOUT=10000  # Request timeout in milliseconds
 APP_URL=                # Public address of this instance, e.g. https://cleardoc.example.com
                         # (used for Kosmy Board sign-in; guessed from the request when empty)
+TRUST_PROXY=            # Proxies whose X-Forwarded-For is trusted. Empty = private and local
+                        # addresses only (Traefik on Coolify, nginx on the same host). Can be a
+                        # number of hops (1), true/false, or a list of addresses/subnets.
+CORS_ORIGINS=           # Other origins allowed to call the API with the session cookie,
+                        # comma-separated. Empty (default) = none: the site and API share one server.
 ```
 
 ---
@@ -80,7 +85,7 @@ You can stop the server after it has started (Ctrl+C) or keep it running.
 npm run setup-admin
 ```
 
-This interactive script asks for a username and a password (minimum 8 characters). It requires the `data/` folder to exist, which is why the server must be started at least once beforehand. Run it only once. To replace the existing admin account, run it again and confirm.
+This interactive script asks for a username and a password (minimum 10 characters, typed hidden, asked twice). It requires the `data/` folder to exist, which is why the server must be started at least once beforehand. Run it only once. To replace the main admin account, run it again and confirm: the new password closes every open session of that account and removes its Kosmy Board link. Other accounts (created by Kosmy Board, or structure admins) are never touched.
 
 ### Step 3 — Start in development mode
 
@@ -121,6 +126,7 @@ Once logged in:
 - An **Add entry** button appears in the list
 - Category badges show **rename** (pencil) and **delete** (×) icons
 - A **New** button lets you create additional categories
+- The key icon opens **My account** (`/admin/compte`), where you change your password
 
 ---
 
@@ -256,19 +262,26 @@ The `data/` folder (database + uploaded images) is listed in `.gitignore`. It wi
 | `npm run server` | Start the Express backend (port 3001) |
 | `npm start` | Same as `npm run server` |
 | `npm run build` | Build the frontend for production |
-| `npm run setup-admin` | Create or replace the admin account |
-| `npm test` | Run the tests (Kosmy Board sign-in, admin in the Board, users managed by the Board) |
+| `npm run setup-admin` | Create or replace the main admin account (password account) |
+| `npm test` | Run the tests (admin sign-in and sessions, security headers and HTML cleaning, Kosmy Board sign-in, admin in the Board, users managed by the Board) |
 
 ---
 
 ## Security
 
-- Passwords are hashed with **bcrypt** (cost 12)
-- JWT token is stored in an **httpOnly cookie** (not accessible from JavaScript)
-- Maximum **5 login attempts** per IP address — blocked for 15 minutes after that
+- Passwords are hashed with **bcrypt** (cost 12), at least 10 characters; changed from **My account**
+- Sessions are stored in the database: **logging out really ends the session**, and a password change ends every other session of the account
+- The session cookie is **httpOnly** and **SameSite=Strict**, `Secure` in production and whenever the request came over HTTPS
+- A session ends after **1 hour without activity** and after **12 hours** at most
+- Login attempts: **5 failures per IP address**, **20 per username** (from any address), then blocked for 15 minutes. The real visitor address is read behind a reverse proxy (see `TRUST_PROXY`)
+- An unknown username and a wrong password get the same answer, in the same time
 - All login attempts (successful or not) are logged in the database with timestamp and IP
-- Token expires after **1 hour**, redirecting to the login page automatically
-- Cookie is `secure` in production (HTTPS only)
+- Accounts disabled from Kosmy Board lose their open sessions at once; an account created by Kosmy Board has no password and can only sign in through the Board
+- Roles: an `admin` account manages everything. Structure admins (coming next) will only manage their own structures; until then every write is reserved to `admin` accounts, and so are the admin and the users API in Kosmy Board
+- Rich text (descriptions) is cleaned on the server before it is saved: no scripts, event handlers, `javascript:` links, `<style>` blocks or styles that could cover the page (`position`, `z-index`, `url()`). Descriptions saved before this change are cleaned once at start-up; their original HTML is kept in the `documents_sanitize_backup` table
+- Security headers on every page: Content Security Policy (scripts from the site only), no framing by other sites, `nosniff`, referrer policy, HSTS over HTTPS
+- No cross-origin access to the API unless `CORS_ORIGINS` allows it
+- Server errors never send technical details to the browser (they are written to the server log)
 
 ---
 
@@ -278,9 +291,10 @@ The `data/` folder (database + uploaded images) is listed in `.gitignore`. It wi
 
 | Method | Route | Description |
 |---|---|---|
-| `POST` | `/api/auth/login` | Log in — sets a JWT httpOnly cookie |
-| `POST` | `/api/auth/logout` | Log out — clears the cookie |
-| `GET` | `/api/auth/me` | Check if currently logged in |
+| `POST` | `/api/auth/login` | Log in — opens a session and sets an httpOnly cookie |
+| `POST` | `/api/auth/logout` | Log out — ends the session and clears the cookie |
+| `GET` | `/api/auth/me` | Check if currently logged in (username, role, `canGenerateVideos`, `hasPassword`; does not extend the session) |
+| `POST` | `/api/auth/password` | Change your password (`currentPassword`, `newPassword`; protected) |
 | `GET` | `/api/auth/kosmy-board` | Whether sign-in with Kosmy Board is enabled |
 | `GET` | `/auth/kosmy-board/login` | Start sign-in with Kosmy Board (accepts `iss` and `target_link_uri`) |
 | `GET` | `/auth/kosmy-board/callback` | Return from Kosmy Board |

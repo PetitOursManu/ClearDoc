@@ -1,0 +1,60 @@
+# Feuille de route ClearDoc — refonte 2027
+
+Une phase = une branche = une pull request. Chaque phase s'appuie sur la précédente.
+
+Choix validés (18/12/2026) :
+
+- **Infos internes des structures** : publiques par défaut ; l'admin d'une structure peut la protéger par un code d'accès.
+- **Explications des lignes de paie** : base commune gérée par l'admin principal, plus des lignes propres à une structure, visibles seulement chez elle.
+- **Style visuel** : chaleureux et rassurant (couleurs douces, grandes cartes arrondies, Cleary présent), toujours simple pour tout le monde.
+- **Organisation** : phase par phase, une PR chacune.
+
+## Phase 1 — Sécurité et fondations
+
+- Connexion : adresse IP réelle derrière le proxy (Coolify), limite par IP **et** par identifiant, temps de réponse identique que le compte existe ou non.
+- Sessions révocables (table `admin_sessions`) : la déconnexion coupe vraiment la session ; un changement de mot de passe coupe toutes les sessions.
+- Changement de mot de passe depuis l'interface (API).
+- Rôles (colonne `role` des comptes) : `admin` (tous les droits) et `structure_admin` (sous-admin, phase 2). En attendant, toute écriture est réservée aux comptes `admin`, comme l'admin et les utilisateurs dans Kosmy Board.
+- Compatible avec les comptes gérés par Kosmy Board (PR #11) : un compte désactivé perd aussitôt ses sessions ; un compte sans mot de passe ne se connecte que par le Board.
+- En-têtes de sécurité (CSP, anti-iframe, nosniff, HSTS), CORS limité au site lui-même, messages d'erreur 500 génériques.
+- HTML des descriptions nettoyé côté serveur (indispensable avant d'ouvrir des sous-comptes).
+- Suppression de l'ancienne configuration CouchDB (`vercel.json`, `.env.example`).
+
+## Phase 2 — Structures, sous-admins et fiches de paie multiples
+
+- Une structure : nom, logo, couleur, visibilité (publique / code d'accès).
+- Sous-comptes admin rattachés à une ou plusieurs structures ; ils ne voient et ne modifient que les leurs. Ils se créent dans ClearDoc ou depuis les utilisateurs de Kosmy Board (rôle `structure_admin` proposé au Board, avec ses structures).
+- Explications : `structure_id` vide = commune ; sinon propre à la structure.
+- Plusieurs fiches de paie par structure (« Cadre », « Non-cadre », « Apprenti »…) ; une structure sans fiche utilise les fiches par défaut.
+- Contrôle d'accès vérifié côté serveur sur chaque écriture, avec tests.
+
+## Phase 3 — Panneau d'administration unifié
+
+`/admin` avec un menu latéral : tableau de bord, explications, fiches de paie, structures, informations et documents, comptes, apparence et options, agent IA, vidéos, Kosmy Board, export/import, journal de connexion, mon compte.
+
+Options du site : masquer les boutons de langue, de thème, etc. ; année du copyright du pied de page.
+
+## Phase 4 — Refonte du site public (maquettes Mocky)
+
+- Nouvelle page d'accueil : choix de la structure dès l'arrivée. L'actuelle liste des explications devient la deuxième page.
+- Sélecteur de structure dans l'en-tête, sur tout le site (mémorisé dans le navigateur).
+- « Informations et documents » : documents + blocs riches (texte, liens, images, polices, couleurs, animations).
+- Fiche de paie interactive : un bouton par type de fiche.
+- Bouton GitHub déplacé dans le pied de page.
+- Responsive revu : smartphones, smartphones pliants, tablettes, ordinateurs.
+
+## Phase 5 — Export et import
+
+Archive `.zip` : toutes les données (JSON) + fichiers envoyés + vidéos. Les clés d'API ne sont pas exportées par défaut. Import sur un nouveau ClearDoc avec aperçu avant remplacement.
+
+## Phase 6 — Agent IA « Cleary »
+
+- Bulle en bas à droite, mascotte Cleary (sprites fournis plus tard : repos, parle, réfléchit, ne comprend pas).
+- **Aucun accès au web, aucun outil** : il ne reçoit que les contenus ClearDoc (explications communes + celles de la structure choisie + infos de la structure). S'il ne trouve pas la réponse, il le dit.
+- Fournisseur et modèle choisis dans l'admin : OpenRouter, OpenAI, Anthropic, Mistral, Groq, ou tout service compatible OpenAI (Ollama…). Les modèles qui naviguent sur le web (`:online`, Perplexity Sonar…) sont refusés.
+- Dictée vocale optionnelle (speech-to-text compatible Whisper : OpenAI, Groq…).
+- Limite de messages par visiteur, clés d'API uniquement côté serveur.
+
+## Phase 7 — Vidéos Remotion nouvelle génération
+
+Remotion à jour, transitions et typographie animée récentes, sous-titres synchronisés mot à mot, Cleary dans les vidéos, format vertical pour smartphone.

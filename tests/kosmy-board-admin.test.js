@@ -121,7 +121,7 @@ function startClearDoc() {
     const server = http.createServer(app).listen(0, '127.0.0.1', () => {
       const base = `http://127.0.0.1:${server.address().port}`;
       resolve({
-        db, base, dir, uploadsDir, setSetting,
+        db, base, dir, uploadsDir, setSetting, sessions,
         close: () => new Promise((r) => server.close(r)).then(() => fs.rmSync(dir, { recursive: true, force: true })),
       });
     });
@@ -446,7 +446,7 @@ describe('actions', () => {
   });
 
   test('les routes de l’admin de ClearDoc passent par les mêmes fonctions', async () => {
-    const session = jwt.sign({ username: 'admin' }, SECRET, { expiresIn: '1h' });
+    const session = app.sessions.issue(app.db.prepare("SELECT * FROM admin_users WHERE username = 'admin'").get());
     const res = await fetch(`${app.base}/api/categories`, {
       method: 'POST', headers: { Cookie: `authToken=${session}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Congés' }),
     });
