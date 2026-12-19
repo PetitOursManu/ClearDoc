@@ -1,0 +1,202 @@
+/**
+ * Routes de Cleary.
+ *
+ *   GET  /api/agent/config         ce que l'interface doit savoir (activé, nom, accueil, dictée, sprites)
+ *   POST /api/agent/chat           { message, history, structureId } → { answer, mood, sources }
+ *   POST /api/agent/transcribe     dictée vocale (champ « audio »)
+ *   GET / PUT /api/admin/agent     réglages (comptes admin ; clés masquées, en écriture seule)
+ *   POST /api/admin/agent/test     essai avec une vraie question
+ */
+import express from 'express';
+import multer from 'multer';
+import { SESSION_COOKIE } from '../accounts.js';
+import { adminScope } from '../structures.js';
+import {
+  AGENT_KEY, AGENT_STT_KEY, AgentError, PROVIDERS, STT_PROVIDERS, UNKNOWN, agentReady, callModel, collectCorpus,
+  contextMessage, effectiveChat, effectiveStt, readAgentSettings, retrieve, saveAgentSettings, systemPrompt, tokens, transcribe,
+} from '../agent.js';
+import { readSiteSettings } from './admin.js';
+
+export const UNKNOWN_ANSWER = 'Je ne trouve pas la réponse dans les informations de ClearDoc. Essayez avec d’autres mots, ou regardez la liste des explications. Pour une question sur votre situation personnelle, adressez-vous au service paie de votre structure.';
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+/**
+ * @param {object} o
+ * @param {import('better-sqlite3').Database} o.db
+ * @param {(key: string) => string | null} o.getSetting
+ * @param {(key: string, value: string) => void} o.setSetting
+ * @param {object} o.sessions
+ * @param {object} o.access
+ * @param {import('express').RequestHandler} o.requireFullAdmin
+ * @param {typeof fetch} [o.fetchImpl]
+ * @param {() => number} [o.now]
+ */
+export function createAgentRouter({ db, getSetting, setSetting, sessions, access, requireFullAdmin, fetchImpl = fetch, now = Date.now }) {
+  const router = express.Router();
+  const audioUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024, files: 1 },
+    fileFilter: (_req, file, cb) => cb(null, /^audio\//.test(file.mimetype) || /^video\/webm/.test(file.mimetype)),
+  });
+
+  const companyRow = (id) => (typeof id === 'string' && id ? db.prepare('SELECT * FROM companies WHERE id = ?').get(id) : null);
+  const optionalScope = (req) => {
+    const s = sessions.read(req.cookies?.[SESSION_COOKIE]);
+    return s ? adminScope(db, s.account) : null;
+  };
+  const available = () => {
+    const settings = readAgentSettings(db);
+    return { settings, ok: agentReady(settings, getSetting) && readSiteSettings(db).showAgent };
+  };
+  const fail = (res, err) => {
+    if (err instanceof AgentError) return res.status(err.status).json({ error: err.message });
+    console.error('[agent]', err);
+    res.status(500).json({ error: 'Erreur interne du serveur' });
+  };
+
+  /** Compteur glissant dans login_throttle ; true si la limite est atteinte. */
+  function overLimit(key, max, windowMs) {
+    const t = now();
+    const row = db.prepare('SELECT * FROM login_throttle WHERE key = ?').get(key);
+    const fresh = !row || row.first_at + windowMs <= t;
+    const count = fresh ? 1 : row.count + 1;
+    if (!fresh && row.count >= max) return true;
+    db.prepare(`INSERT INTO login_throttle (key, count, first_at, blocked_until) VALUES (?, ?, ?, NULL)
+                ON CONFLICT(key) DO UPDATE SET count = excluded.count, first_at = excluded.first_at`)
+      .run(key, count, fresh ? t : row.first_at);
+    return false;
+  }
+
+  /** Historique nettoyé : 6 derniers messages, rôles alternés, commençant par la personne. */
+  function cleanHistory(raw) {
+    const list = (Array.isArray(raw) ? raw : []).slice(-6)
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string' && m.content.trim())
+      .map((m) => ({ role: m.role, content: m.content.slice(0, 1000) }));
+    const out = [];
+    for (const m of list) {
+      if (!out.length && m.role !== 'user') continue;
+      if (out.length && out[out.length - 1].role === m.role) out[out.length - 1].content += `\n${m.content}`;
+      else out.push(m);
+    }
+    if (out.length && out[out.length - 1].role === 'user') out.pop();
+    return out;
+  }
+
+  /** Question → réponse, avec les seuls extraits visibles par ce visiteur. */
+  async function answer({ settings, message, history, structureIds, structureName }) {
+    const lastUser = [...history].reverse().find((m) => m.role === 'user')?.content || '';
+    const corpus = collectCorpus(db, { structureIds });
+    let snippets = retrieve(corpus, message);
+    // Relance sans mot utile (« et ça ? », « pourquoi ? ») : on reprend la question précédente.
+    // Une nouvelle question hors sujet, elle, ne récupère jamais le contexte d'avant.
+    if (!snippets.length && lastUser && tokens(message).length === 0) snippets = retrieve(corpus, `${lastUser} ${message}`);
+    if (!snippets.length) return { answer: UNKNOWN_ANSWER, mood: 'confused', sources: [], called: false };
+    const text = await callModel({
+      settings,
+      apiKey: getSetting(AGENT_KEY) || '',
+      system: systemPrompt(settings.name, structureName),
+      messages: [...history, { role: 'user', content: contextMessage(snippets, message) }],
+      fetchImpl,
+    });
+    if (!text || text.replace(/[^A-Za-z]/g, '').toUpperCase().startsWith(UNKNOWN)) {
+      return { answer: UNKNOWN_ANSWER, mood: 'confused', sources: [], called: true };
+    }
+    const sources = [];
+    for (const s of snippets.slice(0, 3)) {
+      if (!sources.some((x) => x.url === s.url)) sources.push({ title: s.title, url: s.url, kind: s.kind });
+    }
+    return { answer: text.slice(0, 3000), mood: 'talk', sources, called: true };
+  }
+
+  router.get('/api/agent/config', (_req, res) => {
+    const { settings, ok } = available();
+    res.json({
+      enabled: ok,
+      name: settings.name,
+      welcome: settings.welcome,
+      stt: ok && settings.sttEnabled && Boolean(getSetting(AGENT_STT_KEY)),
+      sprites: settings.sprites,
+    });
+  });
+
+  router.post('/api/agent/chat', async (req, res) => {
+    try {
+      const { settings, ok } = available();
+      if (!ok) return res.status(503).json({ error: `${settings.name} n’est pas disponible pour le moment.` });
+      const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+      if (!message) return res.status(400).json({ error: 'Écrivez votre question' });
+      if (message.length > 500) return res.status(400).json({ error: 'Question trop longue (500 caractères au plus)' });
+      if (overLimit(`agent:ip:${req.ip}`, settings.perHour, HOUR)) {
+        return res.status(429).json({ error: 'Vous avez posé beaucoup de questions : réessayez dans une heure.' });
+      }
+      if (overLimit(`agent:day:${new Date(now()).toISOString().slice(0, 10)}`, settings.perDay, DAY)) {
+        return res.status(429).json({ error: `${settings.name} a beaucoup travaillé aujourd’hui : réessayez demain.` });
+      }
+      const company = companyRow(req.body?.structureId);
+      const visible = company && access.canView(req, company, optionalScope(req));
+      const result = await answer({
+        settings,
+        message,
+        history: cleanHistory(req.body?.history),
+        structureIds: visible ? [company.id] : [],
+        structureName: visible ? company.name : null,
+      });
+      res.json({ answer: result.answer, mood: result.mood, sources: result.sources });
+    } catch (err) { fail(res, err); }
+  });
+
+  router.post('/api/agent/transcribe', (req, res) => {
+    const { settings, ok } = available();
+    if (!ok || !settings.sttEnabled || !getSetting(AGENT_STT_KEY)) return res.status(503).json({ error: 'La dictée n’est pas disponible' });
+    audioUpload.single('audio')(req, res, async (uploadErr) => {
+      try {
+        if (uploadErr) return res.status(400).json({ error: uploadErr.code === 'LIMIT_FILE_SIZE' ? 'Enregistrement trop long' : 'Enregistrement refusé' });
+        if (!req.file) return res.status(400).json({ error: 'Aucun enregistrement reçu' });
+        if (overLimit(`agent:ip:${req.ip}`, settings.perHour, HOUR)) {
+          return res.status(429).json({ error: 'Vous avez posé beaucoup de questions : réessayez dans une heure.' });
+        }
+        const text = await transcribe({ settings, apiKey: getSetting(AGENT_STT_KEY), audio: req.file.buffer, mimetype: req.file.mimetype, fetchImpl });
+        res.json({ text });
+      } catch (err) { fail(res, err); }
+    });
+  });
+
+  /* ---------- Admin ---------- */
+
+  const mask = (v) => (v ? `***${v.slice(-4)}` : '');
+
+  router.get('/api/admin/agent', requireFullAdmin, (_req, res) => {
+    const settings = readAgentSettings(db);
+    res.json({
+      settings,
+      apiKey: mask(getSetting(AGENT_KEY)),
+      sttApiKey: mask(getSetting(AGENT_STT_KEY)),
+      ready: agentReady(settings, getSetting),
+      effective: { chat: effectiveChat(settings), stt: effectiveStt(settings) },
+      providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, p]) => [k, { label: p.label, baseUrl: p.baseUrl, model: p.model, noKey: Boolean(p.noKey) }])),
+      sttProviders: STT_PROVIDERS,
+    });
+  });
+
+  router.put('/api/admin/agent', requireFullAdmin, (req, res) => {
+    try {
+      const settings = saveAgentSettings(db, req.body || {}, setSetting);
+      res.json({ settings, ready: agentReady(settings, getSetting), apiKey: mask(getSetting(AGENT_KEY)), sttApiKey: mask(getSetting(AGENT_STT_KEY)) });
+    } catch (err) { fail(res, err); }
+  });
+
+  router.post('/api/admin/agent/test', requireFullAdmin, async (req, res) => {
+    try {
+      const settings = { ...readAgentSettings(db), enabled: true };
+      if (!agentReady(settings, getSetting)) return res.status(400).json({ error: 'Choisissez un fournisseur, un modèle et une clé d’API, puis enregistrez.' });
+      const question = typeof req.body?.question === 'string' && req.body.question.trim() ? req.body.question.trim().slice(0, 500) : 'Qu’est-ce que le salaire de base ?';
+      const started = now();
+      const result = await answer({ settings, message: question, history: [], structureIds: [], structureName: null });
+      res.json({ question, ...result, ms: now() - started, model: effectiveChat(settings).model });
+    } catch (err) { fail(res, err); }
+  });
+
+  return router;
+}

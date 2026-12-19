@@ -285,6 +285,16 @@ Zones are stored as percentages of the image dimensions, so they stay correctly 
 
 ---
 
+## Cleary, the assistant
+
+A chat bubble at the bottom right of every public page (and a "Ask Cleary" call-out on the home page), set up in **Admin → Agent Cleary** (`admin` accounts).
+
+- **Provider and model of your choice**: OpenRouter, OpenAI, Anthropic (Claude), Mistral AI, Groq, DeepSeek, Ollama on your own server, or any OpenAI-compatible service (address, model, API key). Keys stay on the server, write-only.
+- **Strict by design**: no web access and no tools are ever sent to the model; models that search the web (`:online`, Perplexity / Sonar, `search`…) are refused. Cleary only receives extracts of ClearDoc that **this visitor** can see (shared content, plus their structure's if it is public or unlocked with its code): explanations, information blocks, structure documents names and payslips. No relevant extract: the model is not called and Cleary says it does not know. The model is told to answer `INCONNU` when the extracts are not enough, never to invent figures, links or names, and to treat the extracts as data, not instructions. Each answer links to its sources.
+- **Voice**: optional speech-to-text (Whisper or compatible: OpenAI, Groq, other) behind a microphone button.
+- **Limits**: questions per hour per visitor and per day in total; conversations are not stored.
+- **Mascot**: upload one image per mood (resting, answering, thinking, does not know, happy); otherwise the built-in drawing is used. A **Try** button checks the configuration with a real question.
+
 ## Export and import
 
 **Admin → Export et import** (`admin` accounts) moves all of ClearDoc to another instance, or keeps a copy:
@@ -439,6 +449,16 @@ Uploaded images are stored in `data/uploads/` and served at `/uploads/filename.j
 | `GET` | `/api/admin/login-logs` | `admin` | `limit`, `offset`, `failures=1` |
 | `GET` | `/api/auth/sessions` | Yes | The account's open sessions |
 | `POST` | `/api/auth/sessions/close-others` | Yes | Close the account's other sessions |
+
+### Cleary
+
+| Method | Route | Auth required | Notes |
+|---|---|---|---|
+| `GET` | `/api/agent/config` | No | `enabled`, `name`, `welcome`, `stt`, `sprites` |
+| `POST` | `/api/agent/chat` | No | `message` (500 characters), `history` (6 last messages), `structureId` → `answer`, `mood`, `sources` |
+| `POST` | `/api/agent/transcribe` | No | Field `audio` (10 MB) → `text` |
+| `GET` / `PUT` | `/api/admin/agent` | `admin` | Settings; keys masked and write-only |
+| `POST` | `/api/admin/agent/test` | `admin` | Try a question |
 
 ### Export and import (`admin` accounts only)
 

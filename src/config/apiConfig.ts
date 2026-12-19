@@ -899,3 +899,80 @@ export async function createBackup(): Promise<{ ok: boolean; name: string }> {
 export async function deleteBackup(name: string): Promise<{ ok: boolean }> {
   return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/backups/${encodeURIComponent(name)}`, { method: 'DELETE' });
 }
+
+// ============================================
+// CLEARY, L'AGENT
+// ============================================
+
+export type AgentMood = 'smile' | 'talk' | 'think' | 'confused' | 'happy';
+
+export interface AgentConfig {
+  enabled: boolean;
+  name: string;
+  welcome: string;
+  stt: boolean;
+  sprites: Partial<Record<AgentMood, string | null>>;
+}
+
+export interface AgentReply {
+  answer: string;
+  mood: AgentMood;
+  sources: { title: string; url: string; kind: string }[];
+}
+
+export async function getAgentConfig(): Promise<AgentConfig> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/agent/config`, { method: 'GET' });
+}
+
+export async function askAgent(body: { message: string; history: { role: 'user' | 'assistant'; content: string }[]; structureId: string | null }): Promise<AgentReply> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/agent/chat`, { method: 'POST', body: JSON.stringify(body) });
+}
+
+export async function transcribeAudio(blob: Blob): Promise<{ text: string }> {
+  const form = new FormData();
+  form.append('audio', blob, `question.${blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm'}`);
+  const res = await fetch(`${API_CONFIG.baseUrl}/api/agent/transcribe`, { method: 'POST', body: form, credentials: 'include' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Dictée impossible');
+  return data;
+}
+
+export interface AgentSettings {
+  enabled: boolean;
+  name: string;
+  provider: string;
+  baseUrl: string;
+  model: string;
+  temperature: number;
+  maxTokens: number;
+  welcome: string;
+  perHour: number;
+  perDay: number;
+  sttEnabled: boolean;
+  sttProvider: string;
+  sttBaseUrl: string;
+  sttModel: string;
+  sttLanguage: string;
+  sprites: Partial<Record<AgentMood, string | null>>;
+}
+
+export interface AgentAdmin {
+  settings: AgentSettings;
+  apiKey: string;
+  sttApiKey: string;
+  ready: boolean;
+  providers: Record<string, { label: string; baseUrl: string; model: string; noKey: boolean }>;
+  sttProviders: Record<string, { label: string; baseUrl: string; model: string }>;
+}
+
+export async function getAgentAdmin(): Promise<AgentAdmin> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/agent`, { method: 'GET' });
+}
+
+export async function saveAgentAdmin(values: Partial<AgentSettings> & { apiKey?: string; sttApiKey?: string }): Promise<{ settings: AgentSettings; ready: boolean; apiKey: string; sttApiKey: string }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/agent`, { method: 'PUT', body: JSON.stringify(values) });
+}
+
+export async function testAgent(question?: string): Promise<AgentReply & { question: string; ms: number; model: string }> {
+  return fetchForMutation(`${API_CONFIG.baseUrl}/api/admin/agent/test`, { method: 'POST', body: JSON.stringify({ question }) });
+}
